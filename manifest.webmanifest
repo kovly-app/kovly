@@ -1,0 +1,18 @@
+{
+  "name": "Kovly — Jeux pour couples",
+  "short_name": "Kovly",
+  "description": "Jeux pour couples du doux à l'extrême : action ou vérité, match des envies, dés coquins et plus.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#160a14",
+  "theme_color": "#160a14",
+  "categories": ["entertainment", "lifestyle", "games"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

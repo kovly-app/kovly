@@ -5,4 +5,6 @@
 window.KOVLY_CONFIG = {
   supabaseUrl: 'https://rpzfnqkbgysvwasmkbkr.supabase.co',      // ex. 'https://abcdefgh.supabase.co'
   supabaseAnonKey: 'sb_publishable_Bigt0qHfEUdCPdQPYScZwg_dzxOUkm7',  // ex. 'eyJhbGciOi...'
+  // Notifications push : clé publique VAPID (la clé privée reste dans les secrets Supabase, jamais ici).
+  vapidPublicKey: 'BAg_SvRlptjluMbgWWp5zjtaVrXNN7jsLuCQCP4sIlGnFBcfHQS723LUYyfQMEHAYMsikQLxHVOF8cO10VrBQf8',
 };

@@ -967,7 +967,9 @@ function router() {
 }
 
 /* API partagée avec le mode deux téléphones (room.js). */
-window.Kovly = { dailyTopic, pickLv, lvBadge, PLAY_IDS, view, header, esc, fill, draw, truths, dares, LV, LV_IDS, P, store, save, buzz, toast, modal, go, startTimer, timerHTML, shuffle, pick, bindSwipe, todayKey, ROUTES };
+/* Numéro de version : doit être identique à KOVLY_BUILD dans index.html. */
+const BUILD = 17;
+window.Kovly = { build: BUILD, dailyTopic, pickLv, lvBadge, PLAY_IDS, view, header, esc, fill, draw, truths, dares, LV, LV_IDS, P, store, save, buzz, toast, modal, go, startTimer, timerHTML, shuffle, pick, bindSwipe, todayKey, ROUTES };
 document.addEventListener('DOMContentLoaded', router);
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {

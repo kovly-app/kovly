@@ -52,6 +52,7 @@ async function flush() {
         if (isMissing(error)) { server = 'missing'; return; }
         if (error) return; // réseau : on réessaiera plus tard
         server = 'ok';
+        notifyPartner(n.nid);
       }
       store.outbox = store.outbox.filter((x) => x !== nid); save();
     }
@@ -74,6 +75,64 @@ async function pull() {
       save();
     }
   } catch (e) { /* hors-ligne */ } finally { pulling = false; }
+}
+
+/* ---------------- Notifications push ---------------- */
+const VAPID = CFG.vapidPublicKey || '';
+const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function pushState() {
+  if (!SUPA || !VAPID) return 'off';
+  if (ios && !standalone()) return 'ios-install';
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  return Notification.permission === 'granted' && store.push ? 'on' : 'ask';
+}
+const keyBytes = (k) => { const t = k.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((k.length + 3) % 4); return Uint8Array.from(atob(t), (c) => c.charCodeAt(0)); };
+async function saveSub() {
+  if (!linked() || Notification.permission !== 'granted') return false;
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(VAPID) });
+  const c = await db(); if (!c) return false;
+  const { error } = await c.rpc('kovly_push_save', { p_couple: store.couple.id, p_author: myId, p_name: store.p1 || '', p_sub: sub.toJSON() });
+  return !error;
+}
+async function enablePush() {
+  const st = pushState();
+  if (st === 'ios-install') return K.modal(`<h2>D’abord, installe Kovly 📲</h2><p>Sur iPhone, les notifications ne marchent que si Kovly est sur l’écran d’accueil : dans Safari, bouton <b>Partager</b> → <b>« Sur l’écran d’accueil »</b>, puis ouvre Kovly depuis son icône et réactive les notifications.</p><button class="btn block" data-a="ok">Compris</button>`, { ok: (v, el, close) => close() });
+  if (st === 'denied') return toast('Notifications bloquées : autorise-les pour Kovly dans les réglages du téléphone');
+  if (st === 'unsupported' || st === 'off') return toast('Ce téléphone ne permet pas les notifications');
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') return toast('Notifications non autorisées');
+    store.push = true; save();
+    toast((await saveSub()) ? `🔔 Tu seras prévenu·e quand ${partner()} écrit` : 'Impossible d’activer les notifications pour le moment');
+  } catch (e) { toast('Impossible d’activer les notifications sur ce téléphone'); }
+  refresh();
+}
+async function disablePush() {
+  try {
+    const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
+    if (sub) { const c = await db(); if (c) await c.rpc('kovly_push_forget', { p_endpoint: sub.endpoint }); await sub.unsubscribe(); }
+  } catch (e) {}
+  store.push = false; save(); toast('Notifications désactivées'); refresh();
+}
+function notifyPartner(nid) {
+  if (!VAPID) return;
+  fetch(`${CFG.supabaseUrl}/functions/v1/kovly-push`, {
+    method: 'POST', keepalive: true,
+    headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseAnonKey, Authorization: `Bearer ${CFG.supabaseAnonKey}` },
+    body: JSON.stringify({ nid, from: store.p1 || '' }),
+  }).catch(() => {});
+}
+function pushCard() {
+  const st = pushState(); const p = esc(partner());
+  if (st === 'off' || st === 'unsupported') return '';
+  if (st === 'on') return '';
+  return `<div class="push-card"><span>🔔</span><div><b>Être prévenu·e quand ${p} écrit</b>
+    <small>${st === 'denied' ? 'Les notifications sont bloquées : autorise-les pour Kovly dans les réglages du téléphone.' : st === 'ios-install' ? 'Sur iPhone : ajoute d’abord Kovly à l’écran d’accueil.' : 'Une notification, même quand Kovly est fermée. Jamais le contenu de la réponse.'}</small></div>
+    ${st === 'denied' ? '' : '<button class="btn small" data-a="push">Activer</button>'}</div>`;
 }
 
 /* ---------------- Notes ---------------- */
@@ -131,6 +190,7 @@ function link(id, partnerName) {
   if (!store.couple || store.couple.id !== id) { store.couple = { id: id.slice(0, 64), partner: partnerName || '' }; store.notesAfter = 0; store.outbox = mine().map((n) => n.nid); }
   else if (partnerName) store.couple.partner = partnerName;
   save(); flush().then(pull);
+  if (store.push && 'Notification' in window && Notification.permission === 'granted') saveSub().catch(() => {});
 }
 
 /* ---------------- Questions ---------------- */
@@ -197,6 +257,7 @@ function carnet() {
   const off = SUPA && server === 'missing';
   wrap(`
     <p class="muted" style="margin-top:0">Répondez chacun de votre côté, quand vous voulez. La réponse de ${esc(partner())} se dévoile dès que tu as répondu. Tout reste ici pour y revenir.</p>
+    ${pushCard()}
     ${card(daily, true)}
     ${todo.length ? `<h2 class="section">À toi de répondre <span class="count">${todo.length}</span></h2>${todo.map((t) => card(t)).join('')}` : ''}
     <div class="row-btns" style="margin-top:18px">
@@ -205,6 +266,7 @@ function carnet() {
     </div>
     <h2 class="section">Ce que vous vous êtes dit</h2>
     ${hist.length ? hist.map((t) => card(t)).join('') : '<p class="small muted">Vos réponses apparaîtront ici, de la plus récente à la plus ancienne.</p>'}
+    ${pushState() === 'on' ? '<p class="small muted" style="text-align:center;margin-top:18px">🔔 Notifications activées · <button class="link-btn" data-a="nopush">désactiver</button></p>' : ''}
     ${off ? '<p class="small muted" style="text-align:center;margin-top:18px">Envoi direct seulement : vos réponses partent quand vos deux téléphones ont Kovly ouvert en même temps.</p>' : ''}
   `, {
     answer: (r) => {
@@ -218,6 +280,8 @@ function carnet() {
       answer({ r: `q:${hash(q)}`, q, cat });
     },
     ask,
+    push: enablePush,
+    nopush: disablePush,
   });
   flush().then(pull);
 }
@@ -276,7 +340,7 @@ function banner() {
 const tick = () => { if (!document.hidden) flush().then(pull); };
 document.addEventListener('visibilitychange', tick);
 window.addEventListener('online', tick);
-window.addEventListener('DOMContentLoaded', () => { badge(); setTimeout(tick, 800); });
+window.addEventListener('DOMContentLoaded', () => { badge(); setTimeout(tick, 800); if (pushState() === 'on') setTimeout(() => saveSub().catch(() => {}), 2500); });
 setInterval(tick, 30000);
 
 window.KovlySync = { post, merge, mine, link, ensureCouple, linked, partner, banner, unread, myId, status: () => server };

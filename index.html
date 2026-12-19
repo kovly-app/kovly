@@ -16,18 +16,49 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,300;1,400;1,500&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/app.css?v=16">
+  <link rel="stylesheet" href="css/app.css?v=17">
 </head>
 <body>
   <div class="glow" aria-hidden="true"></div>
   <main id="app" aria-live="polite"></main>
   <div id="modal-root"></div>
   <noscript>Kovly a besoin de JavaScript pour fonctionner.</noscript>
-  <script src="js/config.js?v=16"></script>
-  <script src="js/data.js?v=16"></script>
-  <script src="js/app.js?v=16"></script>
-  <script src="js/sync.js?v=16"></script>
-  <script src="js/persona.js?v=16"></script>
-  <script src="js/room.js?v=16"></script>
+  <script>window.KOVLY_BUILD = 17;</script>
+  <script src="js/config.js?v=17"></script>
+  <script src="js/data.js?v=17"></script>
+  <script src="js/app.js?v=17"></script>
+  <script src="js/sync.js?v=17"></script>
+  <script src="js/persona.js?v=17"></script>
+  <script src="js/room.js?v=17"></script>
+  <!-- Mise à jour : cette page est toujours rechargée depuis Internet. Si les fichiers de l'app en cache
+       sont plus anciens, on propose de mettre à jour en un appui (vide le cache et recharge). -->
+  <script>
+  (function () {
+    function banner() {
+      if (document.getElementById('kv-update')) return;
+      var b = document.createElement('div'); b.id = 'kv-update';
+      b.setAttribute('style', 'position:fixed;left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:9999;display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 14px 12px 18px;border-radius:999px;background:linear-gradient(135deg,#ff4f7b,#9b2cf0);color:#fff;font:600 14px/1.2 "DM Sans",system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.45)');
+      b.innerHTML = '<span>✨ Nouvelle version de Kovly</span><button style="border:0;border-radius:999px;padding:10px 16px;background:#fff;color:#2a0a1f;font:700 12px/1 \'DM Sans\',system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;cursor:pointer">Mettre à jour</button>';
+      b.querySelector('button').onclick = forceUpdate;
+      document.body.appendChild(b);
+    }
+    function forceUpdate() {
+      var jobs = [];
+      if ('serviceWorker' in navigator) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
+      if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+      Promise.all(jobs).catch(function () {}).then(function () { location.reload(); });
+    }
+    window.kovlyForceUpdate = forceUpdate;
+    function check(expected) { if (!window.Kovly || window.Kovly.build !== expected) banner(); }
+    window.addEventListener('load', function () { setTimeout(function () { check(window.KOVLY_BUILD); }, 400); });
+    // Application restée ouverte en arrière-plan : on regarde s'il y a du nouveau en revenant.
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) return;
+      fetch('index.html?fresh=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
+        var m = /KOVLY_BUILD = (\d+)/.exec(t); if (m && +m[1] !== window.KOVLY_BUILD) banner();
+      }).catch(function () {});
+    });
+  })();
+  </script>
 </body>
 </html>

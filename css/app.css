@@ -475,3 +475,11 @@ input[type='checkbox'] { accent-color: var(--or) !important; }
 .section .count { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; margin-left: 6px; border-radius: 99px; background: var(--or); color: #fff; font: 700 12px/1 var(--body); vertical-align: 4px; }
 .carnet-banner .pb-e { position: relative; }
 .carnet-banner .dot { position: absolute; top: -6px; right: -8px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 99px; background: var(--or); color: #fff; font: 700 11px/18px var(--body); font-style: normal; text-align: center; }
+
+/* ---------- Notifications ---------- */
+.push-card { display: flex; gap: 12px; align-items: center; padding: 14px 16px; margin: 6px 0 4px; border-radius: 20px; background: rgba(255, 79, 123, .1); border: 1px solid rgba(255, 79, 123, .25); }
+.push-card > span { font-size: 24px; }
+.push-card > div { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.push-card b { font-size: 14px; }
+.push-card small { font-size: 12px; color: var(--encre-2); line-height: 1.35; }
+.link-btn { border: 0; background: none; padding: 0; color: var(--or-clair); font: inherit; text-decoration: underline; cursor: pointer; }

@@ -1,5 +1,5 @@
 /* Kovly service worker — fonctionne hors-ligne. Incrémentez VERSION à chaque mise à jour. */
-const VERSION = 'kovly-v17';
+const VERSION = 'kovly-v19';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'js/config.js', 'js/data.js', 'js/app.js', 'js/sync.js', 'js/persona.js', 'js/room.js',
   'icons/logo.png', 'icons/favicon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png',

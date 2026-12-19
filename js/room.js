@@ -33,7 +33,7 @@ const myName = () => store.p1 || 'Moi';
 let R = null; // { T, host, me, code, names, s, priv, local, online, partnerId }
 
 window.KovlyRoom = {
-  active: () => !!R, code: () => (R ? R.code : ''), transport: () => (SUPA ? 'supabase' : 'peerjs'),
+  active: () => !!R || !!savedRoom(), code: () => (R ? R.code : (savedRoom() || {}).code || ''), transport: () => (SUPA ? 'supabase' : 'peerjs'),
   /* Relié : la salle existe et les deux téléphones se sont déjà rencontrés. */
   linked: () => !!(R && R.s && R.names[0] && R.names[1]),
   partner: () => (R ? R.names[1 - R.me] : ''),
@@ -344,7 +344,7 @@ const ROOM_GAMES = [
 
 function roomHeader(title) {
   return `<div class="topbar">
-    <div class="back-title"><button class="icon-btn" data-a="leave" aria-label="Quitter la salle">←</button><h1>${title}</h1></div>
+    <div class="back-title"><button class="icon-btn" data-a="out" aria-label="Retour à l’accueil (la salle reste ouverte)">←</button><h1>${title}</h1></div>
     <span class="room-pill ${R.online ? '' : 'off'}"><i></i>${esc(R.code)}</span>
   </div>`;
 }
@@ -413,7 +413,7 @@ function floatEmoji(e) {
 }
 
 function view(html, handlers = {}, level) {
-  K.view(html, { leave, react: (v) => send({ k: 'react', v }), lobby: () => send({ k: 'lobby' }), setmode: (v) => send({ k: 'mode', v }), ...handlers }, level);
+  K.view(html, { leave, out: () => go(''), react: (v) => send({ k: 'react', v }), lobby: () => send({ k: 'lobby' }), setmode: (v) => send({ k: 'mode', v }), async: () => go('carnet'), ...handlers }, level);
 }
 
 function shareLink() { return `${location.origin}${location.pathname}#join=${R.code}`; }
@@ -468,6 +468,7 @@ function lobby() {
       <div class="pl"><span>📱</span>${esc(R.names[1] || '…')}<small>${R.me === 1 ? 'vous' : R.online ? 'connecté·e' : 'déconnecté·e'}</small></div>
     </div>
     ${modeSwitch('two')}
+    ${R.online ? '' : `<div class="push-card"><span>📬</span><div><b>${esc(other())} n’est pas connecté·e ?</b><small>Jouez chacun à votre rythme : tu joues maintenant, ${esc(other())} plus tard, puis vous voyez le résultat.</small></div><button class="btn small" data-a="async">Jouer</button></div>`}
     <h2 class="section">Choisissez un jeu</h2>
     <div class="stack">${ROOM_GAMES.map(([id, e, n, d]) => `<button class="game-opt" data-a="g" data-v="${id}" aria-pressed="${sel.game === id}"><span class="e">${e}</span><span><b>${n}</b><span class="d">${d}</span></span></button>`).join('')}</div>
     ${['topics', 'quiz', 'perso'].includes(sel.game) ? '' : `<h2 class="section">${sel.game === 'match' ? 'Jusqu’à quel niveau ?' : 'Niveau'}</h2>
@@ -479,6 +480,9 @@ function lobby() {
     l: (v) => send({ k: 'sel', level: v }),
     start: () => send({ k: 'start' }),
   }, ['topics', 'quiz', 'perso'].includes(sel.game) ? null : sel.level);
+  const box = document.querySelector('.screen');
+  if (box && !box.querySelector('.leave-link')) box.insertAdjacentHTML('beforeend', '<p style="text-align:center;margin-top:18px"><button class="link-btn leave-link" data-a="leave">Quitter la salle</button></p>');
+  const ll = box && box.querySelector('.leave-link'); if (ll) ll.addEventListener('click', () => leave());
 }
 
 function consentView() {
@@ -705,7 +709,7 @@ K.ROUTES.room = roomHome;
 /* L'app a été fermée avec une salle ouverte : on y retourne directement. */
 {
   const sv = savedRoom();
-  if (sv && (!sv.s || sv.s.mode !== 'one')) { if (!location.hash || location.hash === '#') location.hash = 'room'; }
+  if (sv && (!sv.s || (sv.s.mode !== 'one' && sv.s.game && sv.s.game !== 'lobby'))) { if (!location.hash || location.hash === '#') location.hash = 'room'; }
   else if (sv) window.addEventListener('DOMContentLoaded', () => setTimeout(() => { if (!R) resumeRoom(sv); }, 0));
 }
 K.ROUTES.join = (code) => (code ? joinRoom(code) : joinForm());

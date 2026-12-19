@@ -63,12 +63,17 @@ let cleanup = [];
 function view(html, handlers = {}, level = null) {
   cleanup.forEach((f) => f()); cleanup = [];
   document.body.dataset.level = level || '';
+  /* Même écran redessiné (choix d'un niveau, carte suivante…) : on garde la position.
+     Nouvel écran : on remonte en haut. */
+  const key = location.hash + '|' + ((html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1] || '');
+  const y = window.scrollY; const same = key === lastViewKey; lastViewKey = key;
   app.innerHTML = `<section class="screen">${html}</section>`;
   app.querySelectorAll('[data-a]').forEach((el) => {
     el.addEventListener('click', (e) => { buzz(); const fn = handlers[el.dataset.a]; if (fn) fn(el.dataset.v, el, e); });
   });
-  window.scrollTo(0, 0);
+  window.scrollTo(0, same ? y : 0);
 }
+let lastViewKey = '';
 const header = (title) => `
   <div class="topbar">
     <div class="back-title"><button class="icon-btn" data-a="home" aria-label="Retour">←</button><h1>${title}</h1></div>
@@ -932,6 +937,20 @@ function onboarding() {
 /* Les jeux à un téléphone ont besoin du prénom du/de la partenaire. */
 const NEEDS_P2 = ['aov', 'wyr', 'nhie', 'match', 'quiz', 'dice', 'montee'];
 function askPartner(then) {
+  const S = window.KovlySync;
+  if (S && S.linked()) {
+    const p = esc(S.partner());
+    return modal(`<h2>${p} n’est pas à côté de toi ?</h2><p>Choisis comment jouer :</p>
+      <div class="stack">
+        <button class="btn block" data-a="async">📬 À votre rythme</button>
+        <p class="small muted" style="margin:-4px 0 6px;text-align:center">Tu joues maintenant, ${p} plus tard. Puis vous voyez le résultat.</p>
+        <button class="btn ghost block" data-a="room">📱💗📱 En direct, chacun son téléphone</button>
+        <button class="btn ghost block" data-a="same">👫 Ensemble, sur ce téléphone</button></div>`, {
+      async: (v, el, close) => { close(); go('carnet'); },
+      room: (v, el, close) => { close(); go('room'); },
+      same: (v, el, close) => { store.p2 = S.partner(); save(); close(); then(); },
+    });
+  }
   modal(`<h2>Avec qui joues-tu ?</h2><p>Pour jouer sur ce téléphone, entre le prénom de ton/ta partenaire. À distance ? Utilisez plutôt une salle à deux téléphones.</p>
     <div class="stack"><input class="input" id="pp" maxlength="20" placeholder="ex. Hugo">
       <button class="btn block" data-a="ok">Jouer ensemble</button><button class="btn ghost block" data-a="room">📱💗📱 Jouer à distance</button></div>`, {
@@ -962,14 +981,18 @@ function router() {
   if (!store.adult) return onboarding();
   const r = location.hash.slice(1);
   if (r.startsWith('join=') && ROUTES.join) return ROUTES.join(r.slice(5));
-  if (!store.p2 && NEEDS_P2.includes(r)) { home(); return askPartner(() => ROUTES[r]()); }
+  if (NEEDS_P2.includes(r) && (!store.p2 || (store.mode === 'two' && window.KovlySync && KovlySync.linked() && !sessionStorage.getItem('kovly:same')))) {
+    // On reste sur l'accueil, à la même position, et on affiche le choix par-dessus.
+    history.replaceState(null, '', location.pathname + location.search); home();
+    return askPartner(() => { sessionStorage.setItem('kovly:same', '1'); go(r); });
+  }
   (ROUTES[r] || home)();
 }
 
 /* API partagée avec le mode deux téléphones (room.js). */
 /* Numéro de version : doit être identique à KOVLY_BUILD dans index.html. */
-const BUILD = 17;
-window.Kovly = { build: BUILD, dailyTopic, pickLv, lvBadge, PLAY_IDS, view, header, esc, fill, draw, truths, dares, LV, LV_IDS, P, store, save, buzz, toast, modal, go, startTimer, timerHTML, shuffle, pick, bindSwipe, todayKey, ROUTES };
+const BUILD = 19;
+window.Kovly = { consent, build: BUILD, dailyTopic, pickLv, lvBadge, PLAY_IDS, view, header, esc, fill, draw, truths, dares, LV, LV_IDS, P, store, save, buzz, toast, modal, go, startTimer, timerHTML, shuffle, pick, bindSwipe, todayKey, ROUTES };
 document.addEventListener('DOMContentLoaded', router);
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {

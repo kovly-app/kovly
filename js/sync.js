@@ -205,6 +205,7 @@ function threads() {
   const map = new Map();
   for (const n of store.notes) {
     if (n.k !== 'ans' && n.k !== 'ask') continue;
+    if (n.b && n.b.game) continue;
     const th = map.get(n.r) || { r: n.r, q: '', cat: '', t: n.t, last: n.t, mine: null, theirs: null, asker: null };
     if (n.k === 'ask') { th.q = n.b.q; th.cat = '✍️ Question perso'; th.asker = n.a; th.t = n.t; }
     else { if (!th.q) { th.q = n.b.q; th.cat = n.b.cat || ''; } if (n.a === myId) th.mine = n; else th.theirs = n; }
@@ -255,17 +256,23 @@ function carnet() {
   const todo = rest.filter((t) => !t.mine && (t.theirs || (t.asker && t.asker !== myId))).sort((a, b) => b.last - a.last);
   const hist = rest.filter((t) => !todo.includes(t)).sort((a, b) => b.last - a.last);
   const off = SUPA && server === 'missing';
+  const allSets = sets();
+  const setsTodo = allSets.filter((g) => !g.mine && g.theirs).sort((a, b) => b.last - a.last);
+  const setsDone = allSets.filter((g) => g.mine).sort((a, b) => b.last - a.last);
   wrap(`
     <p class="muted" style="margin-top:0">Répondez chacun de votre côté, quand vous voulez. La réponse de ${esc(partner())} se dévoile dès que tu as répondu. Tout reste ici pour y revenir.</p>
     ${pushCard()}
     ${card(daily, true)}
-    ${todo.length ? `<h2 class="section">À toi de répondre <span class="count">${todo.length}</span></h2>${todo.map((t) => card(t)).join('')}` : ''}
+    ${todo.length + setsTodo.length ? `<h2 class="section">À toi de jouer <span class="count">${todo.length + setsTodo.length}</span></h2>${setsTodo.map(setCard).join('')}${todo.map((t) => card(t)).join('')}` : ''}
+    <h2 class="section">Jouer à votre rythme</h2>
+    <p class="small muted" style="margin-top:-6px">${esc(partner())} n’est pas là ? Joue maintenant : elle ou il jouera la même série plus tard, et vous verrez le résultat.</p>
+    <div class="async-games">${Object.entries(GAMES).map(([id, G]) => `<button class="game-tile" data-a="newset" data-v="${id}"><span class="emoji">${G.e}</span><h4>${G.name}</h4><p>${G.desc}</p></button>`).join('')}</div>
     <div class="row-btns" style="margin-top:18px">
       <button class="btn ghost" data-a="newq">🎲 Une question</button>
       <button class="btn ghost" data-a="ask">✍️ Ma question</button>
     </div>
     <h2 class="section">Ce que vous vous êtes dit</h2>
-    ${hist.length ? hist.map((t) => card(t)).join('') : '<p class="small muted">Vos réponses apparaîtront ici, de la plus récente à la plus ancienne.</p>'}
+    ${hist.length + setsDone.length ? [...hist.map((t) => ({ t: t.last, h: card(t) })), ...setsDone.map((g) => ({ t: g.last, h: setCard(g) }))].sort((a, b) => b.t - a.t).map((x) => x.h).join('') : '<p class="small muted">Vos réponses et vos parties apparaîtront ici, de la plus récente à la plus ancienne.</p>'}
     ${pushState() === 'on' ? '<p class="small muted" style="text-align:center;margin-top:18px">🔔 Notifications activées · <button class="link-btn" data-a="nopush">désactiver</button></p>' : ''}
     ${off ? '<p class="small muted" style="text-align:center;margin-top:18px">Envoi direct seulement : vos réponses partent quand vos deux téléphones ont Kovly ouvert en même temps.</p>' : ''}
   `, {
@@ -280,6 +287,8 @@ function carnet() {
       answer({ r: `q:${hash(q)}`, q, cat });
     },
     ask,
+    newset: newSet,
+    playset: (r) => { const g = allSets.find((x) => x.r === r); if (g) playSet(g, false); },
     push: enablePush,
     nopush: disablePush,
   });
@@ -322,17 +331,117 @@ function ask() {
   setTimeout(() => { const t = document.getElementById('askq'); if (t) t.focus(); }, 60);
 }
 
+/* ---------------- Jeux à votre rythme ----------------
+   L'un joue une série maintenant, l'autre joue la même série quand il veut, puis le résultat s'affiche.
+   (Notes « ans » avec un champ game : wyr = Tu préfères, match = Match des envies.) */
+const GAMES = {
+  wyr: { e: '⚖️', name: 'Tu préfères', n: 10, desc: '10 dilemmes. Vous découvrez votre taux d’accord.' },
+  match: { e: '💘', name: 'Match des envies', n: 20, desc: '20 envies. Seules celles que vous partagez sont révélées.' },
+};
+const LVS = ['doux', 'sympa', 'pimente', 'extreme'];
+function sets() {
+  const map = new Map();
+  for (const n of store.notes) {
+    if (n.k !== 'ans' || !n.b || !n.b.game || !GAMES[n.b.game]) continue;
+    const g = map.get(n.r) || { r: n.r, game: n.b.game, level: n.b.level, items: n.b.items, t: n.t, last: n.t, mine: null, theirs: null };
+    if (n.a === myId) g.mine = n; else g.theirs = n;
+    if (!g.items && n.b.items) g.items = n.b.items;
+    g.last = Math.max(g.last, n.t); map.set(n.r, g);
+  }
+  return [...map.values()].filter((g) => Array.isArray(g.items) && g.items.length);
+}
+const lvName = (l) => (l === 'mix' ? '🎲 Mélange' : K.LV[l] ? `${K.LV[l].emoji} ${K.LV[l].name}` : '');
+const desireOf = (i) => DESIRES[i] || ['doux', '💞', '…'];
+
+function newSet(game) {
+  const G = GAMES[game]; const wrap = (html, h = {}) => K.view(`${K.header(`${G.e} ${G.name}`)}${html}`, { home: () => go('carnet'), ...h });
+  let level = game === 'match' ? 'sympa' : 'doux';
+  const pick = () => wrap(`
+    <p class="muted" style="margin-top:0">${G.desc} Tu joues maintenant, ${esc(partner())} joue la même série quand elle ou il veut.</p>
+    <h2 class="section">${game === 'match' ? 'Jusqu’à quel niveau ?' : 'Quel niveau ?'}</h2>
+    <div class="levels">${[...LVS, ...(game === 'wyr' ? ['mix'] : [])].map((id) => `<button class="level-chip ${id}${id === 'mix' ? ' wide' : ''}" data-a="lv" data-v="${id}" aria-pressed="${level === id}"><span class="e">${K.LV[id].emoji}</span><b>${K.LV[id].name}</b><span>${K.LV[id].desc}</span></button>`).join('')}</div>
+    <div style="margin-top:auto;padding-top:24px"><button class="btn block" data-a="go">C’est parti</button></div>`, {
+    lv: (id) => { level = id; pick(); },
+    go: async () => {
+      if (K.consent && !(await K.consent(level))) return;
+      let items;
+      if (game === 'wyr') {
+        items = [];
+        for (let i = 0; i < G.n; i++) { const lv = level === 'mix' ? LVS[i % 4] : level; items.push(K.draw(`wyr-async-${lv}`, WYR[lv])); }
+        if (level === 'mix') items = K.shuffle(items);
+      } else {
+        const allowed = LVS.slice(0, LVS.indexOf(level) + 1);
+        items = K.shuffle(DESIRES.map((d, i) => i).filter((i) => allowed.includes(DESIRES[i][0]))).slice(0, G.n)
+          .sort((a, b) => LVS.indexOf(DESIRES[a][0]) - LVS.indexOf(DESIRES[b][0]));
+      }
+      playSet({ r: `${game}:${uuid()}`, game, level, items }, true);
+    },
+  });
+  pick();
+}
+
+function playSet(g, starter) {
+  const G = GAMES[g.game]; const answers = []; let i = 0;
+  const wrap = (html, h = {}) => K.view(`${K.header(`${G.e} ${G.name}`)}${html}`, { home: () => go('carnet'), ...h });
+  const finish = () => {
+    post('ans', g.r, starter ? { game: g.game, level: g.level, items: g.items, picks: answers } : { game: g.game, picks: answers });
+    buzz([20, 40, 20]);
+    toast(starter ? `Envoyé à ${partner()} 💌 Le résultat s’affichera quand elle ou il aura joué.` : 'Résultat dévoilé 💞');
+    go('carnet');
+  };
+  const step = () => {
+    const prog = `<div class="progress" style="margin:4px 0 16px"><i style="width:${(i / g.items.length) * 100}%"></i></div>`;
+    if (g.game === 'wyr') {
+      const [a, b] = g.items[i];
+      wrap(`<div class="turn"><div class="who"><small>Question ${i + 1}/${g.items.length}</small>Tu préfères…</div><span class="score">${lvName(g.level)}</span></div>${prog}
+        <button class="wyr-opt" data-a="pick" data-v="0">${esc(a)}</button><div class="wyr-or">OU</div><button class="wyr-opt" data-a="pick" data-v="1">${esc(b)}</button>`, {
+        pick: (v) => { answers.push(+v); i++; i < g.items.length ? step() : finish(); },
+      });
+    } else {
+      const [lv, e, txt] = desireOf(g.items[i]);
+      wrap(`<div class="turn"><div class="who"><small>Envie ${i + 1}/${g.items.length}</small>Ça te tente ?</div><span class="score">${lvName(lv)}</span></div>${prog}
+        <div class="card ${lv}" style="min-height:200px;text-align:center;align-items:center;justify-content:center"><div style="font-size:46px">${e}</div><div class="text">${esc(txt)}</div></div>
+        <p class="small muted" style="text-align:center">Tes « non » restent secrets : seules vos envies communes seront révélées.</p>
+        <div class="row-btns" style="grid-template-columns:1fr 1fr 1fr"><button class="btn ghost" data-a="ans" data-v="0">Non</button><button class="btn ghost" data-a="ans" data-v="1">Pourquoi pas</button><button class="btn" data-a="ans" data-v="2">Oui 🔥</button></div>`, {
+        ans: (v) => { answers.push(+v); i++; i < g.items.length ? step() : finish(); },
+      });
+    }
+  };
+  step();
+}
+
+function setCard(g) {
+  const G = GAMES[g.game]; const p = esc(partner());
+  const both = g.mine && g.theirs; const starterMe = g.mine && g.mine.b.items;
+  let body = '';
+  if (both) {
+    const a = g.mine.b.picks || []; const b = g.theirs.b.picks || [];
+    if (g.game === 'wyr') {
+      const same = g.items.filter((x, k) => a[k] === b[k]).length;
+      body = `<p class="note-q">${same}/${g.items.length} d’accord ${same >= g.items.length * 0.7 ? '💞' : same >= g.items.length * 0.4 ? '🙂' : '🔥'}</p>
+        <details class="note-more"><summary>Voir le détail</summary>${g.items.map(([x, y], k) => `<div class="note-line ${a[k] === b[k] ? 'ok' : 'ko'}"><span>${esc(a[k] === b[k] ? (a[k] ? y : x) : `${a[k] ? y : x} / ${b[k] ? y : x}`)}</span><small>${a[k] === b[k] ? 'Même choix' : `Toi / ${p}`}</small></div>`).join('')}</details>`;
+    } else {
+      const common = g.items.map((x, k) => ({ x, k, s: Math.min(a[k] || 0, b[k] || 0), h: (a[k] === 2 && b[k] === 2) })).filter((o) => o.s >= 1);
+      body = `<p class="note-q">${common.length} envie${common.length > 1 ? 's' : ''} en commun 💘</p>
+        ${common.length ? common.map((o) => { const [lv, e, txt] = desireOf(o.x); return `<div class="note-line ok"><span>${e} ${esc(txt)}</span><small>${o.h ? '🔥 Tous les deux : oui' : 'Pourquoi pas'}</small></div>`; }).join('') : '<p class="small muted">Aucune envie commune cette fois. Les « non » restent secrets.</p>'}`;
+    }
+  } else if (g.mine) body = `<div class="note-wait">Tu as joué. En attente de ${p}… Le résultat s’affichera quand elle ou il aura joué à son tour.</div>`;
+  else body = `<div class="note-ans locked">🔒 ${p} a joué ${g.items.length} ${g.game === 'wyr' ? 'questions' : 'envies'}. À ton tour, puis vous découvrez le résultat.</div>
+    <button class="btn small" data-a="playset" data-v="${esc(g.r)}" style="margin-top:10px">Jouer</button>`;
+  return `<div class="note-card"><div class="note-meta"><span>${G.e} ${G.name} · ${lvName(g.level)}${starterMe ? ' · lancé par toi' : ''}</span><span>${when(g.last)}</span></div>${body}</div>`;
+}
+
 /* Bandeau d'accueil */
 function banner() {
   if (!linked()) return '';
   const u = unread(); const all = threads();
-  const todo = all.filter((t) => !t.mine && (t.theirs || (t.asker && t.asker !== myId))).length;
+  const todo = all.filter((t) => !t.mine && (t.theirs || (t.asker && t.asker !== myId))).length + sets().filter((g) => !g.mine && g.theirs).length;
   const dailyDone = all.some((t) => t.r === dayRef() && t.mine);
   return `<button class="persona-banner carnet-banner" data-a="game" data-v="carnet">
     <span class="pb-e">📬${u ? `<i class="dot">${u}</i>` : ''}</span>
     <span class="pb-t"><span class="eyebrow">Notre carnet · à distance</span>
       <b>${u ? `${esc(partner())} t’a écrit` : todo ? `${todo} réponse${todo > 1 ? 's' : ''} t’attend${todo > 1 ? 'ent' : ''}` : dailyDone ? 'Revoir ce que vous vous êtes dit' : 'Réponds à la question du jour'}</b>
-      <span class="muted small">Chacun répond de son côté, tout est gardé.</span></span>
+      <span class="muted small">Questions, Tu préfères, Match… chacun à son rythme.</span></span>
     <span class="pb-go">→</span></button>`;
 }
 
@@ -343,7 +452,7 @@ window.addEventListener('online', tick);
 window.addEventListener('DOMContentLoaded', () => { badge(); setTimeout(tick, 800); if (pushState() === 'on') setTimeout(() => saveSub().catch(() => {}), 2500); });
 setInterval(tick, 30000);
 
-window.KovlySync = { post, merge, mine, link, ensureCouple, linked, partner, banner, unread, myId, status: () => server };
+window.KovlySync = { newSet, post, merge, mine, link, ensureCouple, linked, partner, banner, unread, myId, status: () => server };
 K.Sync = window.KovlySync;
 K.ROUTES.carnet = carnet;
 })();

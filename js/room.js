@@ -13,7 +13,21 @@ const SUPA_SRC = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/
 const PEER_SRC = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
 const PREFIX = 'kovly-salle-';
 const ALPH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const myId = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
+/* Identifiant stable : si l'app est fermée puis rouverte, l'autre téléphone nous reconnaît. */
+const myId = localStorage.getItem('kovly:id') || (() => { const id = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('kovly:id', id); return id; })();
+/* La salle est sauvegardée sur le téléphone : quitter l'app (pour envoyer le lien, répondre à un message…)
+   ne la ferme pas. Au retour, on se reconnecte tout seul. */
+const SAVE_KEY = 'kovly:room';
+const SAVE_TTL = 12 * 3600 * 1000;
+function saveRoom() {
+  if (!R) return;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ code: R.code, host: R.host, me: R.me, names: R.names, s: R.s, priv: R.priv, local: R.local, partnerId: R.partnerId, mixCount: R.mixCount || {}, at: Date.now() })); } catch (e) {}
+}
+function savedRoom() {
+  try { const d = JSON.parse(localStorage.getItem(SAVE_KEY)); if (d && d.code && Date.now() - d.at < SAVE_TTL) return d; } catch (e) {}
+  localStorage.removeItem(SAVE_KEY); return null;
+}
+const forgetRoom = () => localStorage.removeItem(SAVE_KEY);
 const myName = () => store.p1 || 'Moi';
 
 let R = null; // { T, host, me, code, names, s, priv, local, online, partnerId }
@@ -38,13 +52,15 @@ async function openTransport(code, host) {
     await loadScript(SUPA_SRC);
     const client = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: false } });
     const ch = client.channel(`kovly-${code}`, { config: { broadcast: { self: false }, presence: { key: myId } } });
-    R.T = { send: (m) => ch.send({ type: 'broadcast', event: 'm', payload: { ...m, from: myId } }), close: () => client.removeChannel(ch) };
-    ch.on('broadcast', { event: 'm' }, ({ payload }) => onMsg(payload));
-    ch.on('presence', { event: 'leave' }, ({ key }) => { if (R && key === R.partnerId) partnerLeft(); });
+    const T = { alive: true, ready: false, send: (m) => ch.send({ type: 'broadcast', event: 'm', payload: { ...m, from: myId } }),
+      close: () => { T.alive = false; try { client.removeChannel(ch); client.realtime.disconnect(); } catch (e) {} } };
+    R.T = T;
+    ch.on('broadcast', { event: 'm' }, ({ payload }) => { if (T.alive) onMsg(payload); });
+    ch.on('presence', { event: 'leave' }, ({ key }) => { if (T.alive && R && key === R.partnerId) partnerLeft(); });
     ch.subscribe((status) => {
-      if (!R) return;
-      if (status === 'SUBSCRIBED') { ch.track({ host }); connected(); }
-      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') { R.online = false; render(); }
+      if (!T.alive || !R) return;
+      if (status === 'SUBSCRIBED') { T.ready = true; ch.track({ host }); connected(); }
+      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') { T.ready = false; R.online = false; render(); reconnectSoon(3000); }
     });
     return;
   }
@@ -72,7 +88,30 @@ async function openTransport(code, host) {
   });
 }
 
-function connected() { if (R && !R.host) R.T.send({ t: 'hello', name: myName() }); }
+function connected() {
+  if (!R) return;
+  if (R.host) { R.T.send({ t: 'here' }); if (R.partnerId) sync(); }
+  else R.T.send({ t: 'hello', name: myName() });
+}
+
+/* Reconnexion : au retour dans l'app, quand le réseau revient, ou si le canal tombe. */
+let reTimer = null; let hiddenAt = 0;
+function reconnectSoon(ms = 0) {
+  clearTimeout(reTimer);
+  reTimer = setTimeout(async () => {
+    if (!R) return;
+    const old = R.T; R.T = null; R.online = false;
+    if (old) try { old.close(); } catch (e) {}
+    try { await openTransport(R.code, R.host); } catch (e) { reconnectSoon(5000); }
+  }, ms);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (R && (Date.now() - hiddenAt > 2000 || !R.T || !R.T.ready)) reconnectSoon(0);
+});
+window.addEventListener('online', () => { if (R) reconnectSoon(0); });
+/* Tant que l'invité n'a pas de nouvelles de l'hôte, il redit bonjour régulièrement. */
+setInterval(() => { if (R && !R.host && R.T && (!R.online || !R.s)) try { R.T.send({ t: 'hello', name: myName() }); } catch (e) {} }, 4000);
 
 function onMsg(m) {
   if (!R || !m) return;
@@ -89,10 +128,10 @@ function onMsg(m) {
     return;
   }
   if (m.to && m.to !== myId) return;
+  if (m.t === 'here') { R.T.send({ t: 'hello', name: myName() }); return; }
   if (m.t === 'full') return fail('Cette salle est déjà complète (2 joueurs maximum).');
-  if (m.t === 'bye') { const who = R.names[0] || 'Votre partenaire'; closeRoom(); return ended(`${who} a fermé la salle.`); }
+  if (m.t === 'bye') { const who = R.names[0] || 'Votre partenaire'; closeRoom(); forgetRoom(); return ended(`${who} a fermé la salle.`); }
   if (m.t === 'state') {
-    clearTimeout(R.timeout);
     const first = !R.s;
     R.partnerId = m.from; R.s = m.s; R.names = m.names; R.online = true;
     if (first) { buzz([30, 40, 30]); if (location.hash !== '#room') location.hash = 'room'; }
@@ -112,7 +151,7 @@ function busy(msg) {
 }
 function closeRoom() { if (R) { const T = R.T; R = null; if (T) try { T.close(); } catch (e) {} } }
 function fail(msg) {
-  closeRoom();
+  closeRoom(); forgetRoom();
   K.view(`${K.header('Deux téléphones')}<div class="handoff"><div class="big">😕</div><h2>Oups</h2><p>${esc(msg)}</p>
     <div class="row-btns" style="width:100%;margin-top:12px"><button class="btn ghost" data-a="home">Accueil</button><button class="btn" data-a="retry">Réessayer</button></div></div>`,
   { home: () => go(''), retry: () => roomHome() });
@@ -135,10 +174,17 @@ async function joinRoom(code) {
   if (code.length !== 6) return joinForm('Le code fait 6 caractères.');
   if (R && R.code === code) return render();
   if (R) leaveSilently();
-  busy(`Connexion à la salle ${esc(code)}…`);
-  R = { T: null, host: false, me: 1, code, names: [null, myName()], s: null, priv: {}, local: {}, online: false, partnerId: null };
-  R.timeout = setTimeout(() => { if (R && !R.s) fail('Salle introuvable. Vérifiez le code, et que votre partenaire a bien la salle ouverte.'); }, 12000);
-  try { await openTransport(code, false); } catch (e) { clearTimeout(R && R.timeout); return fail(e.message); }
+  const sv = savedRoom();
+  if (sv && sv.code === code) return resumeRoom(sv);
+  R = { T: null, host: false, me: 1, code, names: [null, myName()], s: null, priv: {}, local: {}, online: false, partnerId: null, since: Date.now() };
+  saveRoom(); render();
+  try { await openTransport(code, false); } catch (e) { return fail(e.message); }
+}
+
+async function resumeRoom(sv) {
+  R = { ...sv, T: null, online: false, since: Date.now() };
+  render();
+  try { await openTransport(R.code, R.host); } catch (e) { reconnectSoon(5000); }
 }
 
 function send(a) {
@@ -148,7 +194,7 @@ function send(a) {
 }
 function sync() { if (R.partnerId) R.T.send({ t: 'state', s: R.s, names: R.names, to: R.partnerId }); render(); }
 
-function leaveSilently() { if (!R) return; try { R.T && R.T.send({ t: 'bye' }); } catch (e) {} const T = R.T; R = null; setTimeout(() => { try { T && T.close(); } catch (e) {} }, 300); }
+function leaveSilently() { forgetRoom(); if (!R) return; try { R.T && R.T.send({ t: 'bye' }); } catch (e) {} const T = R.T; R = null; setTimeout(() => { try { T && T.close(); } catch (e) {} }, 300); }
 function leave() {
   modal(`<h2>Quitter la salle ?</h2><p>La partie s’arrête sur les deux téléphones.</p>
     <div class="stack"><button class="btn block" data-a="yes">Quitter</button><button class="btn ghost block" data-a="no">Rester</button></div>`,
@@ -279,10 +325,11 @@ const reactBar = () => `<div class="pills" style="justify-content:center">${['�
 let lastReact = 0;
 function render() {
   if (!R) return;
+  saveRoom();
   const inp = document.getElementById('in'); const keep = inp ? inp.value : null;
   const s = R.s;
   if (R.host && !R.names[1]) waiting();
-  else if (!s) busy('Connexion…');
+  else if (!s) guestWaiting();
   else if (s.consent) consentView();
   else ({ lobby, aov, wyr, match, quiz, topics, perso }[s.game] || lobby)();
   if (keep !== null) { const n = document.getElementById('in'); if (n) n.value = keep; }
@@ -319,11 +366,23 @@ function waiting() {
       <button class="btn ghost" data-a="copy">⧉ Copier le code</button>
     </div>
     <div class="wait" style="margin-top:20px">En attente de votre partenaire…</div>
+    <p class="small muted" style="text-align:center;margin-top:10px">Vous pouvez quitter l’app pour envoyer le lien : la salle reste ouverte et se reconnecte à votre retour.</p>
     <div class="steps" style="margin-top:20px">
       <div><b>1</b><span>📤</span>Envoyez le lien ou le code</div>
       <div><b>2</b><span>📲</span>Il ou elle ouvre Kovly → « Rejoindre »</div>
       <div><b>3</b><span>💗</span>Vous êtes connectés</div>
     </div>`, { share, copy: () => copy(R.code, 'Code copié ✓') });
+}
+
+function guestWaiting() {
+  const long = Date.now() - (R.since || Date.now()) > 10000;
+  view(`${roomHeader('Salle ' + esc(R.code))}
+    <div class="handoff"><div class="big">📡</div>
+      <h2>${long ? 'En attente de votre partenaire…' : 'Connexion à la salle…'}</h2>
+      <p>${long ? 'Votre partenaire a peut-être quitté Kovly un instant. Dès qu’il ou elle revient dans l’app, vous serez connectés automatiquement.' : 'Connexion de vos deux téléphones…'}</p>
+      ${long ? '<p class="small muted">Si rien ne se passe, vérifiez le code avec votre partenaire.</p>' : ''}
+    </div>`, {});
+  if (!long) setTimeout(() => { if (R && !R.s) render(); }, 10500);
 }
 
 function lobby() {
@@ -538,6 +597,7 @@ function perso() {
 /* ---------------- Écrans d'entrée ---------------- */
 function roomHome() {
   if (R) return render();
+  const sv = savedRoom(); if (sv) return resumeRoom(sv);
   K.view(`${K.header('Deux téléphones')}
     <div class="duo" style="margin-top:0">
       <div class="tag">À distance ce soir ?</div>
@@ -567,5 +627,7 @@ function joinForm(err = '') {
 }
 
 K.ROUTES.room = roomHome;
+/* L'app a été fermée avec une salle ouverte : on y retourne directement. */
+if (savedRoom() && (!location.hash || location.hash === '#')) location.hash = 'room';
 K.ROUTES.join = (code) => (code ? joinRoom(code) : joinForm());
 })();

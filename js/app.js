@@ -263,8 +263,11 @@ function home() {
         <button class="btn small ghost" data-a="spicy">${spicyDaily ? '🌸 Version douce' : '🌶️ Version pimentée'}</button>
         ${done ? '<span class="small muted" style="align-self:center;text-align:center">Fait aujourd’hui ✓</span>' : '<button class="btn small" data-a="daily">On l’a fait ✓</button>'}
       </div>
+      ${window.KovlySync ? `<button class="btn small ghost block" data-a="game" data-v="carnet" style="margin-top:10px">✍️ Y répondre chacun de son côté</button>` : ''}
       <p class="small muted" style="font-family:var(--body);font-size:12px;margin:10px 0 0">Le même sujet s’affiche sur vos deux téléphones, même à distance. Nouveau chaque jour.</p>
     </div>
+
+    ${window.KovlySync ? KovlySync.banner() : ''}
 
     ${store.mode !== 'two' ? duoBlock : ''}
 
@@ -927,7 +930,7 @@ function onboarding() {
 }
 
 /* Les jeux à un téléphone ont besoin du prénom du/de la partenaire. */
-const NEEDS_P2 = ['aov', 'wyr', 'nhie', 'match', 'quiz', 'dice', 'montee', 'perso'];
+const NEEDS_P2 = ['aov', 'wyr', 'nhie', 'match', 'quiz', 'dice', 'montee'];
 function askPartner(then) {
   modal(`<h2>Avec qui joues-tu ?</h2><p>Pour jouer sur ce téléphone, entre le prénom de ton/ta partenaire. À distance ? Utilisez plutôt une salle à deux téléphones.</p>
     <div class="stack"><input class="input" id="pp" maxlength="20" placeholder="ex. Hugo">
@@ -964,7 +967,7 @@ function router() {
 }
 
 /* API partagée avec le mode deux téléphones (room.js). */
-window.Kovly = { pickLv, lvBadge, PLAY_IDS, view, header, esc, fill, draw, truths, dares, LV, LV_IDS, P, store, save, buzz, toast, modal, go, startTimer, timerHTML, shuffle, pick, bindSwipe, todayKey, ROUTES };
+window.Kovly = { dailyTopic, pickLv, lvBadge, PLAY_IDS, view, header, esc, fill, draw, truths, dares, LV, LV_IDS, P, store, save, buzz, toast, modal, go, startTimer, timerHTML, shuffle, pick, bindSwipe, todayKey, ROUTES };
 document.addEventListener('DOMContentLoaded', router);
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {

@@ -140,10 +140,19 @@ const DISCLAIMER = '<p class="small muted" style="text-align:center">Test ludiqu
 /* ---------- Écran du test sur un téléphone ---------- */
 function persoHome() {
   store.persona = store.persona || {};
-  const p = store.persona; const [n1, n2] = K.P();
+  const p = store.persona; const S = window.KovlySync;
+  const linked = S && S.linked();
+  const n1 = store.p1 || 'Moi';
+  const n2 = linked ? S.partner() : store.p2 || 'Partenaire';
+  /* À distance (ou sans partenaire sur ce téléphone) : chacun fait son test de son côté. */
+  const apart = store.mode === 'two' || !store.p2 || linked;
   const has = p.me && p.partner;
   const wrap = (html, h) => K.view(`${K.header('Personnalité')}${html}`, { ...h, home: () => go('') });
-  const solo = () => runTest({ i: 0, ans: [] }, { name: n1, wrap, done: (t, pc) => { p.me = t; p.meP = pc; save(); buzz([30, 40, 30]); persoHome(); } });
+  const solo = () => runTest({ i: 0, ans: [] }, { name: n1, wrap, done: (t, pc) => {
+    p.me = t; p.meP = pc; save(); buzz([30, 40, 30]);
+    if (linked) { S.post('persona', 'persona', { type: t, pct: pc }); K.toast(p.partner ? 'Votre duo est prêt 💞' : `Envoyé à ${n2} : votre duo s’affichera quand elle ou il aura fait son test`); }
+    persoHome();
+  } });
   const duo = () => runTest({ i: 0, ans: [] }, { name: n1, wrap, done: (t1, pc1) => {
     K.view(`${K.header('Personnalité')}<div class="handoff"><div class="big">📱</div><h2>Passe le téléphone<br>à ${esc(n2)}</h2><p>${esc(n1)} a terminé. Pas de triche : on ne regarde pas les réponses de l’autre !</p>
       <button class="btn" data-a="ready" style="margin-top:12px">Je suis ${esc(n2)}, c’est parti</button></div>`, {
@@ -155,10 +164,14 @@ function persoHome() {
     ${has ? duoHTML(n1, p.me, p.partnerName || n2, p.partner, p.meP, p.partnerP) : p.me ? typeCard(n1, p.me, p.meP) : `
       <div class="hero" style="padding-top:0"><div class="eyebrow">16 questions · 3 minutes</div><h1 style="font-size:44px">Quel duo<br><em>formez-vous ?</em></h1>
       <p>Chacun répond à 16 questions, avec des réponses nuancées (« plutôt », « ça dépend »…). Vous obtenez chacun votre type en 4 lettres (comme ENFJ ou ISTP), puis ce que votre combinaison dit de votre couple.</p></div>`}
+    ${p.me && !p.partner && linked ? `<p class="small muted" style="text-align:center;margin-top:14px">⏳ En attente du test de ${esc(n2)}. Elle ou il peut le faire de son côté, quand elle ou il veut : votre duo s’affichera tout seul.</p>` : ''}
     <div class="stack" style="margin-top:22px">
-      <button class="btn block" data-a="duo">${has ? 'Refaire le test à deux' : 'Faire le test à deux'}</button>
-      <button class="btn ghost block" data-a="solo">${p.me ? 'Refaire mon test seul·e' : 'Faire le test seul·e'}</button>
-      <button class="btn ghost block" data-a="room">📱💗📱 Le faire à distance</button>
+      ${apart ? `<button class="btn block" data-a="solo">${p.me ? 'Refaire mon test' : 'Faire mon test'}</button>
+        ${linked ? '' : '<p class="small muted" style="text-align:center;margin:0">Pour voir votre duo à distance, reliez vos téléphones une fois (salle à deux) : vos résultats s’échangeront tout seuls.</p>'}
+        ${store.p2 ? `<button class="btn ghost block" data-a="duo">Faire le test à deux sur ce téléphone</button>` : ''}`
+      : `<button class="btn block" data-a="duo">${has ? 'Refaire le test à deux' : 'Faire le test à deux'}</button>
+        <button class="btn ghost block" data-a="solo">${p.me ? 'Refaire mon test seul·e' : 'Faire le test seul·e'}</button>`}
+      ${linked ? '' : '<button class="btn ghost block" data-a="room">📱💗📱 Relier nos téléphones</button>'}
     </div>
     ${DISCLAIMER}`, { home: () => go(''), duo, solo, room: () => go('room') });
 }

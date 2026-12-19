@@ -39,6 +39,7 @@ window.KovlyRoom = {
   partner: () => (R ? R.names[1 - R.me] : ''),
   online: () => !!(R && R.online),
   setMode: (v) => send({ k: 'mode', v }),
+  raw: (m) => { if (R && R.T) try { R.T.send(m); } catch (e) {} },
 };
 
 /* ---------------- Connexion ----------------
@@ -67,7 +68,7 @@ async function openTransport(code, host) {
     ch.subscribe((status) => {
       if (!T.alive || !R) return;
       if (status === 'SUBSCRIBED') { T.ready = true; ch.track({ host }); connected(); }
-      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') { T.ready = false; R.online = false; render(); reconnectSoon(3000); }
+      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') { T.ready = false; R.online = false; softRender(); reconnectSoon(3000); }
     });
     return;
   }
@@ -107,7 +108,7 @@ function reconnectSoon(ms = 0) {
   clearTimeout(reTimer);
   reTimer = setTimeout(async () => {
     if (!R) return;
-    const old = R.T; R.T = null; R.online = false;
+    const old = R.T; R.T = null; R.online = false; R.notesSent = false;
     if (old) try { old.close(); } catch (e) {}
     try { await openTransport(R.code, R.host); } catch (e) { reconnectSoon(5000); }
   }, ms);
@@ -122,12 +123,19 @@ setInterval(() => { if (R && !R.host && R.T && (!R.online || !R.s)) try { R.T.se
 
 function onMsg(m) {
   if (!R || !m) return;
+  /* Carnet : notes échangées directement quand les deux téléphones sont ouverts. */
+  if (m.t === 'note' || m.t === 'notes') {
+    if (!K.Sync || !store.couple || m.couple !== store.couple.id) return;
+    K.Sync.merge(m.t === 'note' ? [m.n] : m.list);
+    if (m.want) R.T.send({ t: 'notes', list: K.Sync.mine(), couple: store.couple.id });
+    return;
+  }
   if (R.host) {
     if (m.t === 'hello') {
       if (R.partnerId && R.partnerId !== m.from && R.online) { R.T.send({ t: 'full', to: m.from }); return; }
       const first = !R.names[1];
       R.partnerId = m.from; R.names[1] = String(m.name || 'Partenaire').slice(0, 20); R.online = true;
-      if (first) { buzz([30, 40, 30]); toast(`${R.names[1]} a rejoint la salle 💞`); } else toast(`${R.names[1]} est de retour`);
+      if (first) { buzz([30, 40, 30]); toast(`${R.names[1]} a rejoint la salle 💞`); }
       sync();
     } else if (m.from !== R.partnerId) return;
     else if (m.t === 'act') apply(1, m.a);
@@ -140,7 +148,14 @@ function onMsg(m) {
   if (m.t === 'bye') { const who = R.names[0] || 'Votre partenaire'; closeRoom(); forgetRoom(); return ended(`${who} a fermé la salle.`); }
   if (m.t === 'state') {
     const first = !R.s;
+    const same = !first && JSON.stringify(m.s) === JSON.stringify(R.s) && JSON.stringify(m.names) === JSON.stringify(R.names);
+    const wasOnline = R.online;
     R.partnerId = m.from; R.s = m.s; R.names = m.names; R.online = true;
+    if (m.couple && K.Sync) {
+      K.Sync.link(m.couple, R.names[0]);
+      if (!R.notesSent) { R.notesSent = true; R.T.send({ t: 'notes', list: K.Sync.mine(), couple: m.couple, want: true }); }
+    }
+    if (same) { if (!wasOnline) softRender(); return; }
     if (first) { buzz([30, 40, 30]); if (location.hash !== '#room') location.hash = 'room'; }
     render();
   }
@@ -148,9 +163,9 @@ function onMsg(m) {
 
 function partnerLeft() {
   if (!R) return;
+  R.notesSent = false;
   R.online = false;
-  if (R.host) toast(`${R.names[1] || 'Votre partenaire'} s’est déconnecté·e. La salle reste ouverte.`);
-  render();
+  softRender();
 }
 
 function busy(msg) {
@@ -199,7 +214,13 @@ function send(a) {
   if (!R.online) toast('Connexion perdue… reconnexion en cours');
   R.T.send({ t: 'act', a });
 }
-function sync() { if (R.partnerId) R.T.send({ t: 'state', s: R.s, names: R.names, to: R.partnerId }); render(); }
+function sync() {
+  if (R.partnerId) {
+    const couple = K.Sync ? K.Sync.ensureCouple(R.names[1]) : null;
+    R.T.send({ t: 'state', s: R.s, names: R.names, to: R.partnerId, couple });
+  }
+  render();
+}
 
 function leaveSilently() { forgetRoom(); if (!R) return; try { R.T && R.T.send({ t: 'bye' }); } catch (e) {} const T = R.T; R = null; setTimeout(() => { try { T && T.close(); } catch (e) {} }, 300); }
 function leave() {
@@ -354,17 +375,35 @@ function render() {
     if (R.lastMode !== mode) { const changed = R.lastMode !== undefined; R.lastMode = mode; applyMode(mode, changed); }
     if (mode === 'one') return; // la salle reste connectée en arrière-plan
   }
-  const inp = document.getElementById('in'); const keep = inp ? inp.value : null;
+  // Ailleurs dans l'app (carnet, réglages…) : la salle vit en arrière-plan sans prendre l'écran.
+  if (!/^#(room|join=)/.test(location.hash)) return;
+  const ae = document.activeElement;
+  const focusId = ae && ae.id && /^(INPUT|TEXTAREA)$/.test(ae.tagName) ? ae.id : null;
+  const caret = focusId ? [ae.selectionStart, ae.selectionEnd] : null;
+  const vals = {}; document.querySelectorAll('#app input[id], #app textarea[id]').forEach((el) => { vals[el.id] = el.value; });
   const s = R.s;
   if (R.host && !R.names[1]) waiting();
   else if (!s) guestWaiting();
   else if (s.consent) consentView();
   else ({ lobby, aov, wyr, match, quiz, topics, perso }[s.game] || lobby)();
-  if (keep !== null) { const n = document.getElementById('in'); if (n) n.value = keep; }
+  Object.entries(vals).forEach(([id, v]) => { const el = document.getElementById(id); if (el && !el.value) el.value = v; });
+  if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus({ preventScroll: true }); try { el.setSelectionRange(caret[0], caret[1]); } catch (e) {} } }
   if (s && s.react && s.react.id !== lastReact) {
     if (lastReact && s.react.from !== R.me) floatEmoji(s.react.e);
     lastReact = s.react.id;
   }
+}
+
+/* Connexion qui va et vient : on met juste à jour les voyants, sans redessiner l'écran
+   (sinon le clavier se ferme et ce qu'on écrit disparaît). */
+function softRender() {
+  if (!R) return;
+  const pill = document.querySelector('.room-pill');
+  if (!pill || !R.s || (R.s.mode || 'two') === 'one') return /^#(room|join=)/.test(location.hash) ? render() : undefined;
+  pill.classList.toggle('off', !R.online);
+  const heart = document.querySelector('.players .heart'); if (heart) heart.textContent = R.online ? '💗' : '…';
+  const st = document.querySelectorAll('.players .pl small')[1 - R.me]; if (st && R.me === 0) st.textContent = R.online ? 'connecté·e' : 'déconnecté·e';
+  const startBtn = document.querySelector('[data-a=start]'); if (startBtn && R.s.game === 'lobby') startBtn.disabled = !R.online;
 }
 
 function floatEmoji(e) {

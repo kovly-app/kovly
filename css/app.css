@@ -457,3 +457,21 @@ input[type='checkbox'] { accent-color: var(--or) !important; }
 .mode-note { margin: 0 0 14px; text-align: center; font-size: 12px; color: var(--encre-2); }
 .mode-note i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #7a6170; margin-right: 6px; vertical-align: 1px; }
 .mode-note i.on { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
+
+/* ---------- Carnet à distance ---------- */
+.note-card { background: var(--creme); border-radius: 22px; padding: 16px 18px; margin: 12px 0; box-shadow: var(--relief-sm); }
+.note-card.daily-note { background: linear-gradient(150deg, rgba(255, 79, 123, .16), rgba(155, 44, 240, .16)), var(--creme); }
+.note-meta { display: flex; justify-content: space-between; gap: 10px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--encre-2); }
+.note-q { font-family: var(--display); font-size: 22px; line-height: 1.25; margin: 8px 0 4px; color: var(--encre); }
+.note-ans { margin-top: 10px; padding: 10px 14px; border-radius: 16px; font-size: 15px; line-height: 1.45; }
+.note-ans b { display: block; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; margin-bottom: 3px; }
+.note-ans.me { background: rgba(255, 79, 123, .12); }
+.note-ans.me b { color: var(--or-clair); }
+.note-ans.them { background: rgba(155, 44, 240, .14); }
+.note-ans.them b { color: #d7b0ff; }
+.note-ans.locked { background: rgba(255, 255, 255, .04); color: var(--encre-2); font-size: 14px; }
+.note-wait { margin-top: 10px; font-size: 13px; color: var(--encre-2); }
+.note-input { width: 100%; min-height: 140px; resize: vertical; font: 16px/1.45 var(--body); margin: 12px 0 6px; }
+.section .count { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; margin-left: 6px; border-radius: 99px; background: var(--or); color: #fff; font: 700 12px/1 var(--body); vertical-align: 4px; }
+.carnet-banner .pb-e { position: relative; }
+.carnet-banner .dot { position: absolute; top: -6px; right: -8px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 99px; background: var(--or); color: #fff; font: 700 11px/18px var(--body); font-style: normal; text-align: center; }

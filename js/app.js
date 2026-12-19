@@ -195,6 +195,24 @@ const dailyTopic = () => ALL_TOPICS[daySeed('topic') % ALL_TOPICS.length];
 const dailyMission = (spicy) => (spicy ? SPICY_MISSIONS : MISSIONS)[daySeed(spicy ? 'spicy' : 'mission') % (spicy ? SPICY_MISSIONS : MISSIONS).length];
 let spicyDaily = false;
 
+/* Interrupteur Ensemble / À distance. Si vos téléphones sont reliés par une salle,
+   le changement s'applique aux deux en même temps. */
+function modeBar() {
+  const KR = window.KovlyRoom; const linked = KR && KR.linked();
+  const cur = store.mode === 'two' ? 'two' : 'one';
+  return `<div class="mode-switch" role="group" aria-label="Mode de jeu">
+      <button data-a="setmode" data-v="one" aria-pressed="${cur === 'one'}">👫 Ensemble</button>
+      <button data-a="setmode" data-v="two" aria-pressed="${cur === 'two'}">📱💗📱 À distance</button>
+    </div>
+    <p class="mode-note">${linked ? `<i class="${KR.online() ? 'on' : ''}"></i>Relié à ${esc(KR.partner())} · le changement s’applique à vos deux téléphones` : cur === 'one' ? 'Côte à côte, sur ce téléphone.' : 'Chacun sur son téléphone, reliés par une salle.'}</p>`;
+}
+function setMode(v) {
+  const KR = window.KovlyRoom;
+  if (KR && KR.linked()) return KR.setMode(v);
+  store.mode = v; save();
+  if (v === 'two') go('room'); else home();
+}
+
 function home() {
   const done = store.daily.last === todayKey();
   const duoBlock = `
@@ -227,6 +245,7 @@ function home() {
       </div>
       <div class="heat-labels"><span>🌸 Doux</span><span>😏 Sympa</span><span>🌶️ Pimenté</span><span>🔥 Extrême</span></div>
     </div>
+    ${modeBar()}
     ${store.mode === 'two' ? duoBlock : ''}
 
     <button class="feature" data-a="game" data-v="montee">
@@ -275,6 +294,7 @@ function home() {
     game: (id) => go(id),
     install: () => install(),
     spicy: () => { spicyDaily = !spicyDaily; home(); },
+    setmode: setMode,
     room: () => go('room'),
     join: () => go('join'),
     daily: () => {

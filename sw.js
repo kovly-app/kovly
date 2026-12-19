@@ -1,12 +1,13 @@
 /* Kovly service worker — fonctionne hors-ligne. Incrémentez VERSION à chaque mise à jour. */
-const VERSION = 'kovly-v13';
+const VERSION = 'kovly-v15';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'js/config.js', 'js/data.js', 'js/app.js', 'js/persona.js', 'js/room.js',
   'icons/logo.png', 'icons/favicon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png',
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload' : on prend toujours la version fraîche du serveur, jamais une copie du cache HTTP.
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -45,8 +46,9 @@ self.addEventListener('fetch', (e) => {
   // Fichiers de l'app : réponse immédiate depuis le cache, mise à jour en arrière-plan.
   e.respondWith(
     caches.open(VERSION).then(async (c) => {
-      const hit = await c.match(req, { ignoreSearch: true });
-      const net = fetch(req, { cache: 'no-cache' }).then((r) => { if (r.ok) c.put(req, r.clone()); return r; }).catch(() => hit);
+      const key = url.origin + url.pathname; // une seule entrée par fichier, quel que soit ?v=
+      const hit = await c.match(key);
+      const net = fetch(req, { cache: 'no-cache' }).then((r) => { if (r.ok) c.put(key, r.clone()); return r; }).catch(() => hit);
       return hit || net;
     })
   );

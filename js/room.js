@@ -32,7 +32,14 @@ const myName = () => store.p1 || 'Moi';
 
 let R = null; // { T, host, me, code, names, s, priv, local, online, partnerId }
 
-window.KovlyRoom = { active: () => !!R, code: () => (R ? R.code : ''), transport: () => (SUPA ? 'supabase' : 'peerjs') };
+window.KovlyRoom = {
+  active: () => !!R, code: () => (R ? R.code : ''), transport: () => (SUPA ? 'supabase' : 'peerjs'),
+  /* Relié : la salle existe et les deux téléphones se sont déjà rencontrés. */
+  linked: () => !!(R && R.s && R.names[0] && R.names[1]),
+  partner: () => (R ? R.names[1 - R.me] : ''),
+  online: () => !!(R && R.online),
+  setMode: (v) => send({ k: 'mode', v }),
+};
 
 /* ---------------- Connexion ----------------
    Supabase Realtime (WebSocket, port 443 : passe sur toutes les 4G et Wi-Fi) si js/config.js est rempli,
@@ -299,6 +306,7 @@ function apply(from, a) {
     case 'pprog': s.perso.prog[from] = +a.v || 0; break;
     case 'topicNext': s.topics.q = K.draw('topics-room', Object.entries(TOPICS).flatMap(([c, qs]) => qs.map((q) => [c, q]))); break;
     case 'react': R.s.react = { from, e: a.v, id: Date.now() }; break;
+    case 'mode': s.mode = a.v === 'one' ? 'one' : 'two'; s.modeBy = from; break;
   }
   sync();
 }
@@ -323,9 +331,29 @@ const other = () => R.names[1 - R.me] || 'Partenaire';
 const reactBar = () => `<div class="pills" style="justify-content:center">${['❤️', '😂', '🔥', '😳', '🥰'].map((e) => `<button class="pill" data-a="react" data-v="${e}" aria-label="Envoyer ${e}">${e}</button>`).join('')}</div>`;
 
 let lastReact = 0;
+/* Interrupteur Ensemble / À distance : partagé par les deux téléphones. */
+function applyMode(mode, changed) {
+  const route = location.hash.replace(/^#/, '');
+  store.mode = mode;
+  if (mode === 'one') { if (!store.p1) store.p1 = R.names[R.me]; store.p2 = R.names[1 - R.me]; }
+  K.save();
+  if (changed) {
+    const by = R.s.modeBy === R.me ? '' : `${R.names[R.s.modeBy] || 'Votre partenaire'} : `;
+    toast(mode === 'one' ? `${by}mode Ensemble 👫 — un seul téléphone suffit` : `${by}mode À distance 📱💗📱`);
+    buzz([20, 30, 20]);
+  }
+  if (mode === 'one') { if (route === 'room' || route === '' || route.startsWith('join=')) go(''); }
+  else if (changed && route !== 'room') location.hash = 'room';
+}
+
 function render() {
   if (!R) return;
   saveRoom();
+  if (R.s) {
+    const mode = R.s.mode || 'two';
+    if (R.lastMode !== mode) { const changed = R.lastMode !== undefined; R.lastMode = mode; applyMode(mode, changed); }
+    if (mode === 'one') return; // la salle reste connectée en arrière-plan
+  }
   const inp = document.getElementById('in'); const keep = inp ? inp.value : null;
   const s = R.s;
   if (R.host && !R.names[1]) waiting();
@@ -346,7 +374,7 @@ function floatEmoji(e) {
 }
 
 function view(html, handlers = {}, level) {
-  K.view(html, { leave, react: (v) => send({ k: 'react', v }), lobby: () => send({ k: 'lobby' }), ...handlers }, level);
+  K.view(html, { leave, react: (v) => send({ k: 'react', v }), lobby: () => send({ k: 'lobby' }), setmode: (v) => send({ k: 'mode', v }), ...handlers }, level);
 }
 
 function shareLink() { return `${location.origin}${location.pathname}#join=${R.code}`; }
@@ -385,6 +413,13 @@ function guestWaiting() {
   if (!long) setTimeout(() => { if (R && !R.s) render(); }, 10500);
 }
 
+function modeSwitch(cur) {
+  return `<div class="mode-switch" role="group" aria-label="Mode de jeu">
+    <button data-a="setmode" data-v="one" aria-pressed="${cur === 'one'}">👫 Ensemble</button>
+    <button data-a="setmode" data-v="two" aria-pressed="${cur === 'two'}">📱💗📱 À distance</button>
+  </div>`;
+}
+
 function lobby() {
   const s = R.s; const sel = s.sel;
   view(`${roomHeader('Salle à deux')}
@@ -393,6 +428,7 @@ function lobby() {
       <div class="heart">${R.online ? '💗' : '…'}</div>
       <div class="pl"><span>📱</span>${esc(R.names[1] || '…')}<small>${R.me === 1 ? 'vous' : R.online ? 'connecté·e' : 'déconnecté·e'}</small></div>
     </div>
+    ${modeSwitch('two')}
     <h2 class="section">Choisissez un jeu</h2>
     <div class="stack">${ROOM_GAMES.map(([id, e, n, d]) => `<button class="game-opt" data-a="g" data-v="${id}" aria-pressed="${sel.game === id}"><span class="e">${e}</span><span><b>${n}</b><span class="d">${d}</span></span></button>`).join('')}</div>
     ${['topics', 'quiz', 'perso'].includes(sel.game) ? '' : `<h2 class="section">${sel.game === 'match' ? 'Jusqu’à quel niveau ?' : 'Niveau'}</h2>
@@ -628,6 +664,10 @@ function joinForm(err = '') {
 
 K.ROUTES.room = roomHome;
 /* L'app a été fermée avec une salle ouverte : on y retourne directement. */
-if (savedRoom() && (!location.hash || location.hash === '#')) location.hash = 'room';
+{
+  const sv = savedRoom();
+  if (sv && (!sv.s || sv.s.mode !== 'one')) { if (!location.hash || location.hash === '#') location.hash = 'room'; }
+  else if (sv) window.addEventListener('DOMContentLoaded', () => setTimeout(() => { if (!R) resumeRoom(sv); }, 0));
+}
 K.ROUTES.join = (code) => (code ? joinRoom(code) : joinForm());
 })();

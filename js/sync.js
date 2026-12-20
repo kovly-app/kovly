@@ -257,8 +257,8 @@ function carnet() {
   const hist = rest.filter((t) => !todo.includes(t)).sort((a, b) => b.last - a.last);
   const off = SUPA && server === 'missing';
   const allSets = sets();
-  const setsTodo = allSets.filter((g) => !g.mine && g.theirs).sort((a, b) => b.last - a.last);
-  const setsDone = allSets.filter((g) => g.mine).sort((a, b) => b.last - a.last);
+  const setsTodo = allSets.filter(setTodo).sort((a, b) => b.last - a.last);
+  const setsDone = allSets.filter((g) => g.mine && !setTodo(g)).sort((a, b) => b.last - a.last);
   wrap(`
     <p class="muted" style="margin-top:0">Répondez chacun de votre côté, quand vous voulez. La réponse de ${esc(partner())} se dévoile dès que tu as répondu. Tout reste ici pour y revenir.</p>
     ${pushCard()}
@@ -289,6 +289,7 @@ function carnet() {
     ask,
     newset: newSet,
     playset: (r) => { const g = allSets.find((x) => x.r === r); if (g) playSet(g, false); },
+    judgeset: (r) => { const g = allSets.find((x) => x.r === r); if (g && needJudge(g)) judgeSet(g); },
     push: enablePush,
     nopush: disablePush,
   });
@@ -337,14 +338,17 @@ function ask() {
 const GAMES = {
   wyr: { e: '⚖️', name: 'Tu préfères', n: 10, desc: '10 dilemmes. Vous découvrez votre taux d’accord.' },
   match: { e: '💘', name: 'Match des envies', n: 20, desc: '20 envies. Seules celles que vous partagez sont révélées.' },
+  quiz: { e: '🧠', name: 'Qui me connaît ?', n: 8, desc: '8 questions : ta réponse, et ce que l’autre répondrait.' },
 };
 const LVS = ['doux', 'sympa', 'pimente', 'extreme'];
 function sets() {
   const map = new Map();
   for (const n of store.notes) {
     if (n.k !== 'ans' || !n.b || !n.b.game || !GAMES[n.b.game]) continue;
-    const g = map.get(n.r) || { r: n.r, game: n.b.game, level: n.b.level, items: n.b.items, t: n.t, last: n.t, mine: null, theirs: null };
-    if (n.a === myId) g.mine = n; else g.theirs = n;
+    const g = map.get(n.r) || { r: n.r, game: n.b.game, level: n.b.level, items: n.b.items, t: n.t, last: n.t, mine: null, theirs: null, myJudge: null, theirJudge: null };
+    if (n.b.judge) { if (n.a === myId) g.myJudge = n.b.judge; else g.theirJudge = n.b.judge; }
+    else if (n.a === myId) g.mine = n; else g.theirs = n;
+    if (!g.level && n.b.level) g.level = n.b.level;
     if (!g.items && n.b.items) g.items = n.b.items;
     g.last = Math.max(g.last, n.t); map.set(n.r, g);
   }
@@ -352,9 +356,16 @@ function sets() {
 }
 const lvName = (l) => (l === 'mix' ? '🎲 Mélange' : K.LV[l] ? `${K.LV[l].emoji} ${K.LV[l].name}` : '');
 const desireOf = (i) => DESIRES[i] || ['doux', '💞', '…'];
+/* Qui me connaît : les deux ont joué mais je n'ai pas encore noté ses suppositions. */
+const needJudge = (g) => g.game === 'quiz' && g.mine && g.theirs && !g.myJudge;
+const setTodo = (g) => (!g.mine && g.theirs) || needJudge(g);
 
 function newSet(game) {
   const G = GAMES[game]; const wrap = (html, h = {}) => K.view(`${K.header(`${G.e} ${G.name}`)}${html}`, { home: () => go('carnet'), ...h });
+  if (game === 'quiz') {
+    const items = []; for (let i = 0; i < G.n; i++) items.push(K.draw('quiz-async', QUIZ));
+    return playSet({ r: `quiz:${uuid()}`, game, level: '', items }, true);
+  }
   let level = game === 'match' ? 'sympa' : 'doux';
   const pick = () => wrap(`
     <p class="muted" style="margin-top:0">${G.desc} Tu joues maintenant, ${esc(partner())} joue la même série quand elle ou il veut.</p>
@@ -386,7 +397,7 @@ function playSet(g, starter) {
   const finish = () => {
     post('ans', g.r, starter ? { game: g.game, level: g.level, items: g.items, picks: answers } : { game: g.game, picks: answers });
     buzz([20, 40, 20]);
-    toast(starter ? `Envoyé à ${partner()} 💌 Le résultat s’affichera quand elle ou il aura joué.` : 'Résultat dévoilé 💞');
+    toast(starter ? `Envoyé à ${partner()} 💌 Le résultat s’affichera quand elle ou il aura joué.` : g.game === 'quiz' ? 'Réponses dévoilées 💞 Note ses suppositions !' : 'Résultat dévoilé 💞');
     go('carnet');
   };
   const step = () => {
@@ -397,6 +408,23 @@ function playSet(g, starter) {
         <button class="wyr-opt" data-a="pick" data-v="0">${esc(a)}</button><div class="wyr-or">OU</div><button class="wyr-opt" data-a="pick" data-v="1">${esc(b)}</button>`, {
         pick: (v) => { answers.push(+v); i++; i < g.items.length ? step() : finish(); },
       });
+    } else if (g.game === 'quiz') {
+      const p = esc(partner()); const q = String(g.items[i] || '');
+      wrap(`<div class="turn"><div class="who"><small>Question ${i + 1}/${g.items.length}</small>Qui me connaît ?</div></div>${prog}
+        <div class="card neutral"><div class="text">${esc(q)}</div></div>
+        <label class="small muted" for="qme">Ta vraie réponse</label>
+        <input class="input" id="qme" maxlength="140" autocomplete="off" placeholder="Pour toi…">
+        <label class="small muted" for="qgu" style="margin-top:10px;display:block">Et ${p}, d’après toi, répondrait…</label>
+        <input class="input" id="qgu" maxlength="140" autocomplete="off" placeholder="Ta supposition sur ${p}">
+        <p class="small muted" style="text-align:center">${p} ne verra rien avant d’avoir joué à son tour.</p>
+        <button class="btn block" data-a="next">${i + 1 < g.items.length ? 'Question suivante' : 'Envoyer'}</button>`, {
+        next: () => {
+          const me = document.getElementById('qme').value.trim(); const gu = document.getElementById('qgu').value.trim();
+          if (!me && !gu) { toast('Écris au moins une réponse 🙂'); return; }
+          answers.push({ me: me.slice(0, 140), gu: gu.slice(0, 140) }); i++; i < g.items.length ? step() : finish();
+        },
+      });
+      setTimeout(() => { const t = document.getElementById('qme'); if (t) t.focus(); }, 60);
     } else {
       const [lv, e, txt] = desireOf(g.items[i]);
       wrap(`<div class="turn"><div class="who"><small>Envie ${i + 1}/${g.items.length}</small>Ça te tente ?</div><span class="score">${lvName(lv)}</span></div>${prog}
@@ -410,13 +438,46 @@ function playSet(g, starter) {
   step();
 }
 
+/* Je note ses suppositions sur moi, une par une. */
+function judgeSet(g) {
+  const G = GAMES[g.game]; const p = esc(partner()); const res = []; let i = 0;
+  const a = g.mine.b.picks || []; const b = g.theirs.b.picks || [];
+  const step = () => {
+    const x = a[i] || {}; const y = b[i] || {};
+    K.view(`${K.header(`${G.e} ${G.name}`)}
+      <div class="turn"><div class="who"><small>Question ${i + 1}/${g.items.length}</small>${p} te connaît ?</div></div>
+      <div class="progress" style="margin:4px 0 16px"><i style="width:${(i / g.items.length) * 100}%"></i></div>
+      <div class="card neutral"><div class="text">${esc(g.items[i])}</div></div>
+      <div class="answer-box"><small>Ta réponse</small><p>${esc(x.me || '—')}</p></div>
+      <div class="answer-box"><small>Ce que ${p} pensait</small><p>${esc(y.gu || '—')}</p></div>
+      <div class="row-btns"><button class="btn ghost" data-a="j" data-v="0">✗ Raté</button><button class="btn" data-a="j" data-v="1">✓ Bien vu</button></div>`, {
+      home: () => go('carnet'),
+      j: (v) => {
+        res.push(+v); i++;
+        if (i < g.items.length) return step();
+        post('ans', g.r, { game: 'quiz', judge: res }); buzz([20, 40, 20]);
+        toast(`${partner()} te connaît à ${res.filter(Boolean).length}/${g.items.length} 💞`); go('carnet');
+      },
+    });
+  };
+  step();
+}
+
 function setCard(g) {
   const G = GAMES[g.game]; const p = esc(partner());
   const both = g.mine && g.theirs; const starterMe = g.mine && g.mine.b.items;
   let body = '';
   if (both) {
     const a = g.mine.b.picks || []; const b = g.theirs.b.picks || [];
-    if (g.game === 'wyr') {
+    if (g.game === 'quiz') {
+      const a = g.mine.b.picks || []; const b = g.theirs.b.picks || [];
+      const sc = (j) => (Array.isArray(j) ? j.filter(Boolean).length : null);
+      const meKnow = sc(g.theirJudge); const theyKnow = sc(g.myJudge); const n = g.items.length;
+      const mark = (j, k) => (Array.isArray(j) ? (j[k] ? ' ✓' : ' ✗') : '');
+      body = `${meKnow !== null || theyKnow !== null ? `<p class="note-q">${meKnow !== null ? `Tu connais ${p} : ${meKnow}/${n}` : `${p} n’a pas encore noté tes suppositions`}<br>${theyKnow !== null ? `${p} te connaît : ${theyKnow}/${n}` : 'Note ses suppositions sur toi 👇'}</p>` : '<p class="note-q">Vos réponses sont dévoilées 💞</p>'}
+        ${needJudge(g) ? `<button class="btn small" data-a="judgeset" data-v="${esc(g.r)}" style="margin-bottom:10px">Noter ses suppositions</button>` : ''}
+        <details class="note-more"><summary>Voir les réponses</summary>${g.items.map((q, k) => { const x = a[k] || {}; const y = b[k] || {}; return `<div class="note-line"><span><b>${esc(q)}</b><br>Toi : ${esc(x.me || '—')} · ${p} pensait : ${esc(y.gu || '—')}${mark(g.myJudge, k)}<br>${p} : ${esc(y.me || '—')} · Tu pensais : ${esc(x.gu || '—')}${mark(g.theirJudge, k)}</span></div>`; }).join('')}</details>`;
+    } else if (g.game === 'wyr') {
       const same = g.items.filter((x, k) => a[k] === b[k]).length;
       body = `<p class="note-q">${same}/${g.items.length} d’accord ${same >= g.items.length * 0.7 ? '💞' : same >= g.items.length * 0.4 ? '🙂' : '🔥'}</p>
         <details class="note-more"><summary>Voir le détail</summary>${g.items.map(([x, y], k) => `<div class="note-line ${a[k] === b[k] ? 'ok' : 'ko'}"><span>${esc(a[k] === b[k] ? (a[k] ? y : x) : `${a[k] ? y : x} / ${b[k] ? y : x}`)}</span><small>${a[k] === b[k] ? 'Même choix' : `Toi / ${p}`}</small></div>`).join('')}</details>`;
@@ -426,22 +487,22 @@ function setCard(g) {
         ${common.length ? common.map((o) => { const [lv, e, txt] = desireOf(o.x); return `<div class="note-line ok"><span>${e} ${esc(txt)}</span><small>${o.h ? '🔥 Tous les deux : oui' : 'Pourquoi pas'}</small></div>`; }).join('') : '<p class="small muted">Aucune envie commune cette fois. Les « non » restent secrets.</p>'}`;
     }
   } else if (g.mine) body = `<div class="note-wait">Tu as joué. En attente de ${p}… Le résultat s’affichera quand elle ou il aura joué à son tour.</div>`;
-  else body = `<div class="note-ans locked">🔒 ${p} a joué ${g.items.length} ${g.game === 'wyr' ? 'questions' : 'envies'}. À ton tour, puis vous découvrez le résultat.</div>
+  else body = `<div class="note-ans locked">🔒 ${p} a joué ${g.items.length} ${g.game === 'match' ? 'envies' : 'questions'}. À ton tour, puis vous découvrez le résultat.</div>
     <button class="btn small" data-a="playset" data-v="${esc(g.r)}" style="margin-top:10px">Jouer</button>`;
-  return `<div class="note-card"><div class="note-meta"><span>${G.e} ${G.name} · ${lvName(g.level)}${starterMe ? ' · lancé par toi' : ''}</span><span>${when(g.last)}</span></div>${body}</div>`;
+  return `<div class="note-card"><div class="note-meta"><span>${G.e} ${G.name}${g.level ? ` · ${lvName(g.level)}` : ''}${starterMe ? ' · lancé par toi' : ''}</span><span>${when(g.last)}</span></div>${body}</div>`;
 }
 
 /* Bandeau d'accueil */
 function banner() {
   if (!linked()) return '';
   const u = unread(); const all = threads();
-  const todo = all.filter((t) => !t.mine && (t.theirs || (t.asker && t.asker !== myId))).length + sets().filter((g) => !g.mine && g.theirs).length;
+  const todo = all.filter((t) => !t.mine && (t.theirs || (t.asker && t.asker !== myId))).length + sets().filter(setTodo).length;
   const dailyDone = all.some((t) => t.r === dayRef() && t.mine);
   return `<button class="persona-banner carnet-banner" data-a="game" data-v="carnet">
     <span class="pb-e">📬${u ? `<i class="dot">${u}</i>` : ''}</span>
     <span class="pb-t"><span class="eyebrow">Notre carnet · à distance</span>
       <b>${u ? `${esc(partner())} t’a écrit` : todo ? `${todo} réponse${todo > 1 ? 's' : ''} t’attend${todo > 1 ? 'ent' : ''}` : dailyDone ? 'Revoir ce que vous vous êtes dit' : 'Réponds à la question du jour'}</b>
-      <span class="muted small">Questions, Tu préfères, Match… chacun à son rythme.</span></span>
+      <span class="muted small">Questions, Tu préfères, Match, Qui me connaît… chacun à son rythme.</span></span>
     <span class="pb-go">→</span></button>`;
 }
 

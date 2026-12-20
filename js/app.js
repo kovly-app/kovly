@@ -991,7 +991,7 @@ function router() {
 
 /* API partagée avec le mode deux téléphones (room.js). */
 /* Numéro de version : doit être identique à KOVLY_BUILD dans index.html. */
-const BUILD = 19;
+const BUILD = 20;
 window.Kovly = { consent, build: BUILD, dailyTopic, pickLv, lvBadge, PLAY_IDS, view, header, esc, fill, draw, truths, dares, LV, LV_IDS, P, store, save, buzz, toast, modal, go, startTimer, timerHTML, shuffle, pick, bindSwipe, todayKey, ROUTES };
 document.addEventListener('DOMContentLoaded', router);
 

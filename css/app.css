@@ -505,6 +505,7 @@ input[type='checkbox'] { accent-color: var(--or) !important; }
 /* ---------- Jeux à votre rythme ---------- */
 .async-games { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 10px 0 6px; }
 .async-games .game-tile { text-align: left; }
+.async-games .game-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .note-line { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; padding: 8px 12px; margin-top: 6px; border-radius: 12px; font-size: 14px; background: rgba(255, 255, 255, .04); }
 .note-line small { flex-shrink: 0; font-size: 11px; color: var(--encre-2); }
 .note-line.ok { background: rgba(155, 44, 240, .14); }

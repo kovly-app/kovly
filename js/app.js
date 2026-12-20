@@ -936,7 +936,7 @@ function onboarding() {
 
 /* Les jeux à un téléphone ont besoin du prénom du/de la partenaire. */
 const NEEDS_P2 = ['aov', 'wyr', 'nhie', 'match', 'quiz', 'dice', 'montee'];
-function askPartner(then) {
+function askPartner(then, game) {
   const S = window.KovlySync;
   if (S && S.linked()) {
     const p = esc(S.partner());
@@ -946,7 +946,7 @@ function askPartner(then) {
         <p class="small muted" style="margin:-4px 0 6px;text-align:center">Tu joues maintenant, ${p} plus tard. Puis vous voyez le résultat.</p>
         <button class="btn ghost block" data-a="room">📱💗📱 En direct, chacun son téléphone</button>
         <button class="btn ghost block" data-a="same">👫 Ensemble, sur ce téléphone</button></div>`, {
-      async: (v, el, close) => { close(); go('carnet'); },
+      async: (v, el, close) => { close(); if (S.hasSet && S.hasSet(game)) { history.pushState(null, '', '#carnet'); S.newSet(game); } else go('carnet'); },
       room: (v, el, close) => { close(); go('room'); },
       same: (v, el, close) => { store.p2 = S.partner(); save(); close(); then(); },
     });
@@ -984,14 +984,14 @@ function router() {
   if (NEEDS_P2.includes(r) && (!store.p2 || (store.mode === 'two' && window.KovlySync && KovlySync.linked() && !sessionStorage.getItem('kovly:same')))) {
     // On reste sur l'accueil, à la même position, et on affiche le choix par-dessus.
     history.replaceState(null, '', location.pathname + location.search); home();
-    return askPartner(() => { sessionStorage.setItem('kovly:same', '1'); go(r); });
+    return askPartner(() => { sessionStorage.setItem('kovly:same', '1'); go(r); }, r);
   }
   (ROUTES[r] || home)();
 }
 
 /* API partagée avec le mode deux téléphones (room.js). */
 /* Numéro de version : doit être identique à KOVLY_BUILD dans index.html. */
-const BUILD = 20;
+const BUILD = 21;
 window.Kovly = { consent, build: BUILD, dailyTopic, pickLv, lvBadge, PLAY_IDS, view, header, esc, fill, draw, truths, dares, LV, LV_IDS, P, store, save, buzz, toast, modal, go, startTimer, timerHTML, shuffle, pick, bindSwipe, todayKey, ROUTES };
 document.addEventListener('DOMContentLoaded', router);
 

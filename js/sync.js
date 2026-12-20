@@ -339,7 +339,10 @@ const GAMES = {
   wyr: { e: '⚖️', name: 'Tu préfères', n: 10, desc: '10 dilemmes. Vous découvrez votre taux d’accord.' },
   match: { e: '💘', name: 'Match des envies', n: 20, desc: '20 envies. Seules celles que vous partagez sont révélées.' },
   quiz: { e: '🧠', name: 'Qui me connaît ?', n: 8, desc: '8 questions : ta réponse, et ce que l’autre répondrait.' },
+  aov: { e: '🎯', name: 'Action ou vérité', n: 6, desc: '6 tours. Vérité : tu écris. Action : tu la promets pour la prochaine fois.' },
 };
+/* Texte d'une carte Action ou vérité, adressée à la personne qui la lit. */
+const aovText = (t) => String(t || '').split('|')[0].replace(/\{p\}/g, partner() || 'l’autre');
 const LVS = ['doux', 'sympa', 'pimente', 'extreme'];
 function sets() {
   const map = new Map();
@@ -370,13 +373,17 @@ function newSet(game) {
   const pick = () => wrap(`
     <p class="muted" style="margin-top:0">${G.desc} Tu joues maintenant, ${esc(partner())} joue la même série quand elle ou il veut.</p>
     <h2 class="section">${game === 'match' ? 'Jusqu’à quel niveau ?' : 'Quel niveau ?'}</h2>
-    <div class="levels">${[...LVS, ...(game === 'wyr' ? ['mix'] : [])].map((id) => `<button class="level-chip ${id}${id === 'mix' ? ' wide' : ''}" data-a="lv" data-v="${id}" aria-pressed="${level === id}"><span class="e">${K.LV[id].emoji}</span><b>${K.LV[id].name}</b><span>${K.LV[id].desc}</span></button>`).join('')}</div>
+    <div class="levels">${[...LVS, ...(game !== 'match' ? ['mix'] : [])].map((id) => `<button class="level-chip ${id}${id === 'mix' ? ' wide' : ''}" data-a="lv" data-v="${id}" aria-pressed="${level === id}"><span class="e">${K.LV[id].emoji}</span><b>${K.LV[id].name}</b><span>${K.LV[id].desc}</span></button>`).join('')}</div>
     <div style="margin-top:auto;padding-top:24px"><button class="btn block" data-a="go">C’est parti</button></div>`, {
     lv: (id) => { level = id; pick(); },
     go: async () => {
       if (K.consent && !(await K.consent(level))) return;
       let items;
-      if (game === 'wyr') {
+      if (game === 'aov') {
+        items = [];
+        for (let i = 0; i < G.n; i++) { const lv = level === 'mix' ? LVS[i % 4] : level; items.push([lv, K.draw(`aov-t-${lv}`, TRUTHS[lv]), K.draw(`aov-d-${lv}`, DARES[lv])]); }
+        if (level === 'mix') items = K.shuffle(items);
+      } else if (game === 'wyr') {
         items = [];
         for (let i = 0; i < G.n; i++) { const lv = level === 'mix' ? LVS[i % 4] : level; items.push(K.draw(`wyr-async-${lv}`, WYR[lv])); }
         if (level === 'mix') items = K.shuffle(items);
@@ -392,7 +399,7 @@ function newSet(game) {
 }
 
 function playSet(g, starter) {
-  const G = GAMES[g.game]; const answers = []; let i = 0;
+  const G = GAMES[g.game]; const answers = []; let i = 0; let choice = null;
   const wrap = (html, h = {}) => K.view(`${K.header(`${G.e} ${G.name}`)}${html}`, { home: () => go('carnet'), ...h });
   const finish = () => {
     post('ans', g.r, starter ? { game: g.game, level: g.level, items: g.items, picks: answers } : { game: g.game, picks: answers });
@@ -408,6 +415,33 @@ function playSet(g, starter) {
         <button class="wyr-opt" data-a="pick" data-v="0">${esc(a)}</button><div class="wyr-or">OU</div><button class="wyr-opt" data-a="pick" data-v="1">${esc(b)}</button>`, {
         pick: (v) => { answers.push(+v); i++; i < g.items.length ? step() : finish(); },
       });
+    } else if (g.game === 'aov') {
+      const [lv, tr, da] = g.items[i]; const p = esc(partner());
+      const head = `<div class="turn"><div class="who"><small>Tour ${i + 1}/${g.items.length}</small>Action ou vérité ?</div><span class="score">${lvName(lv)}</span></div>${prog}`;
+      const next = (o) => { answers.push(o); choice = null; i++; i < g.items.length ? step() : finish(); };
+      if (choice === null) {
+        wrap(`${head}
+          <p class="muted" style="text-align:center">Tu choisis, sans voir la carte. ${p} découvrira tes réponses après avoir joué.</p>
+          <div class="row-btns"><button class="btn" data-a="c" data-v="t">💬 Vérité</button><button class="btn" data-a="c" data-v="d">⚡ Action</button></div>`,
+        { c: (v) => { choice = v; step(); } });
+      } else if (choice === 't') {
+        wrap(`${head}
+          <div class="card ${lv}"><div class="kind"><span>💬 Vérité</span></div><div class="text">${esc(aovText(tr))}</div></div>
+          <textarea class="input note-input" id="aovt" maxlength="600" rows="4" placeholder="Ta réponse, en toute sincérité…"></textarea>
+          <div class="row-btns"><button class="btn ghost" data-a="skip">🃏 Joker</button><button class="btn" data-a="ok">Valider</button></div>`, {
+          ok: () => { const v = document.getElementById('aovt').value.trim(); if (!v) { toast('Écris ta réponse, ou prends un joker 🃏'); return; } next({ c: 't', a: v.slice(0, 600) }); },
+          skip: () => next({ c: 't', j: 1 }),
+        });
+        setTimeout(() => { const t = document.getElementById('aovt'); if (t) t.focus(); }, 60);
+      } else {
+        wrap(`${head}
+          <div class="card ${lv}"><div class="kind"><span>⚡ Action</span></div><div class="text">${esc(aovText(da))}</div></div>
+          <p class="small muted" style="text-align:center">Vous n’êtes pas ensemble ? Promets-la : elle sera gardée dans le carnet pour la prochaine fois que vous vous voyez.</p>
+          <div class="row-btns"><button class="btn ghost" data-a="skip">🃏 Joker</button><button class="btn" data-a="ok">🤝 Je promets</button></div>`, {
+          ok: () => next({ c: 'd' }),
+          skip: () => next({ c: 'd', j: 1 }),
+        });
+      }
     } else if (g.game === 'quiz') {
       const p = esc(partner()); const q = String(g.items[i] || '');
       wrap(`<div class="turn"><div class="who"><small>Question ${i + 1}/${g.items.length}</small>Qui me connaît ?</div></div>${prog}
@@ -469,7 +503,21 @@ function setCard(g) {
   let body = '';
   if (both) {
     const a = g.mine.b.picks || []; const b = g.theirs.b.picks || [];
-    if (g.game === 'quiz') {
+    if (g.game === 'aov') {
+      const a = g.mine.b.picks || []; const b = g.theirs.b.picks || [];
+      const promised = [];
+      const side = (who, o, it, mine) => {
+        if (!o) return '';
+        const [, tr, da] = it;
+        if (o.c === 'd') { const txt = String(da || '').split('|')[0].replace(/\{p\}/g, mine ? partner() : (store.p1 || 'toi')); if (!o.j) promised.push(`${who} : ${txt}`); return `<div><b>${who}</b> · ⚡ ${esc(txt)}${o.j ? ' — 🃏 joker' : ' — 🤝 promis'}</div>`; }
+        const txt = String(tr || '').split('|')[0].replace(/\{p\}/g, mine ? partner() : (store.p1 || 'toi'));
+        return `<div><b>${who}</b> · 💬 ${esc(txt)}<br>${o.j ? '🃏 joker' : `« ${nl(o.a || '')} »`}</div>`;
+      };
+      const lines = g.items.map((it, k) => `<div class="note-line"><span>${side('Toi', a[k], it, true)}${side(p, b[k], it, false)}</span></div>`).join('');
+      body = `<p class="note-q">${promised.length ? `${promised.length} action${promised.length > 1 ? 's' : ''} promise${promised.length > 1 ? 's' : ''} pour vos retrouvailles 🤝` : 'Vos vérités sont dévoilées 💞'}</p>
+        ${promised.length ? promised.map((x) => `<div class="note-line ok"><span>⚡ ${esc(x)}</span></div>`).join('') : ''}
+        <details class="note-more"><summary>Voir les réponses</summary>${lines}</details>`;
+    } else if (g.game === 'quiz') {
       const a = g.mine.b.picks || []; const b = g.theirs.b.picks || [];
       const sc = (j) => (Array.isArray(j) ? j.filter(Boolean).length : null);
       const meKnow = sc(g.theirJudge); const theyKnow = sc(g.myJudge); const n = g.items.length;
@@ -487,7 +535,7 @@ function setCard(g) {
         ${common.length ? common.map((o) => { const [lv, e, txt] = desireOf(o.x); return `<div class="note-line ok"><span>${e} ${esc(txt)}</span><small>${o.h ? '🔥 Tous les deux : oui' : 'Pourquoi pas'}</small></div>`; }).join('') : '<p class="small muted">Aucune envie commune cette fois. Les « non » restent secrets.</p>'}`;
     }
   } else if (g.mine) body = `<div class="note-wait">Tu as joué. En attente de ${p}… Le résultat s’affichera quand elle ou il aura joué à son tour.</div>`;
-  else body = `<div class="note-ans locked">🔒 ${p} a joué ${g.items.length} ${g.game === 'match' ? 'envies' : 'questions'}. À ton tour, puis vous découvrez le résultat.</div>
+  else body = `<div class="note-ans locked">🔒 ${p} a joué ${g.items.length} ${g.game === 'match' ? 'envies' : g.game === 'aov' ? 'tours' : 'questions'}. À ton tour, puis vous découvrez le résultat.</div>
     <button class="btn small" data-a="playset" data-v="${esc(g.r)}" style="margin-top:10px">Jouer</button>`;
   return `<div class="note-card"><div class="note-meta"><span>${G.e} ${G.name}${g.level ? ` · ${lvName(g.level)}` : ''}${starterMe ? ' · lancé par toi' : ''}</span><span>${when(g.last)}</span></div>${body}</div>`;
 }
@@ -502,7 +550,7 @@ function banner() {
     <span class="pb-e">📬${u ? `<i class="dot">${u}</i>` : ''}</span>
     <span class="pb-t"><span class="eyebrow">Notre carnet · à distance</span>
       <b>${u ? `${esc(partner())} t’a écrit` : todo ? `${todo} réponse${todo > 1 ? 's' : ''} t’attend${todo > 1 ? 'ent' : ''}` : dailyDone ? 'Revoir ce que vous vous êtes dit' : 'Réponds à la question du jour'}</b>
-      <span class="muted small">Questions, Tu préfères, Match, Qui me connaît… chacun à son rythme.</span></span>
+      <span class="muted small">Questions, Action ou vérité, Tu préfères, Match… chacun à son rythme.</span></span>
     <span class="pb-go">→</span></button>`;
 }
 
@@ -513,7 +561,7 @@ window.addEventListener('online', tick);
 window.addEventListener('DOMContentLoaded', () => { badge(); setTimeout(tick, 800); if (pushState() === 'on') setTimeout(() => saveSub().catch(() => {}), 2500); });
 setInterval(tick, 30000);
 
-window.KovlySync = { newSet, post, merge, mine, link, ensureCouple, linked, partner, banner, unread, myId, status: () => server };
+window.KovlySync = { newSet, hasSet: (g) => !!GAMES[g], post, merge, mine, link, ensureCouple, linked, partner, banner, unread, myId, status: () => server };
 K.Sync = window.KovlySync;
 K.ROUTES.carnet = carnet;
 })();
